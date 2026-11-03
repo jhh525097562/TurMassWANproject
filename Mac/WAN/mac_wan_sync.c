@@ -583,7 +583,7 @@ static MacRet MacWanSyncInitSlot(void)
         OptsSetSlotValue setSlot = *(OptsSetSlotValue *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[i * 2];
         slotCfg[i].slotType      = (0 == i) ? SLOT_BCN : SLOT_DATA;
         slotCfg[i].slotState     = (OPTS_TX_DATA == setSlot.type) ? SLOT_TX : SLOT_RX;
-        slotCfg[i].txPower       = gMacInitCfg.basicCfg.txPower;
+        slotCfg[i].txPower       = (POWER_CTRL_OFF == gMacInitCfg.advancedCfg.powerCtrl.mode) ? gMacInitCfg.basicCfg.txPower : MAC_P20_DBM;
         slotCfg[i].rateMode      = (7 == setSlot.rate) ? RATE_MODE_18 : (RATE_MODE_5 + setSlot.rate);
         slotCfg[i].byteLen       = setSlot.len;
         if (OPTS_TX_DATA == setSlot.type) {
@@ -755,12 +755,13 @@ static MacRet MacWanSyncJoinRequest(void)
     uint8_t             joinRequestData[32] = {0};
     uint16_t            joinRequestDataLen  = 0;
     MacJoinRequestParam param               = {gMacInitCfg.advancedCfg.securityCfg.mode, 1, gMacWorkInfo.nwkStatusInfo.joinInfo.joinType, {0}, {0}};
+    TxPower             txPower             = (POWER_CTRL_OFF == gMacInitCfg.advancedCfg.powerCtrl.mode) ? gMacInitCfg.basicCfg.txPower : MAC_P20_DBM;
 
     gMacWorkInfo.nwkStatusInfoExt.deviceNonce = SysTimer_GetLoadValue();
     memcpy(param.deviceEUI, gMacInitCfg.basicCfg.deviceEUI, sizeof(param.deviceEUI));
     memcpy(param.deviceNonce, (uint8_t *)&gMacWorkInfo.nwkStatusInfoExt.deviceNonce, sizeof(param.deviceNonce));
     MacWanEncodeJoin(&param, joinRequestData, &joinRequestDataLen);
-    MacWanSyncSetSlot(true, gMacWorkInfo.realUpIdx, gMacInitCfg.basicCfg.txPower);
+    MacWanSyncSetSlot(true, gMacWorkInfo.realUpIdx, txPower);
     if (Tk86xxSendData(gMacWorkInfo.realUpIdx, joinRequestData, joinRequestDataLen) == API_SUCCESS) {
         return MAC_SUCCESS;
     } else {
