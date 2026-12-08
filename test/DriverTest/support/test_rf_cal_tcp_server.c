@@ -25,15 +25,17 @@ typedef struct {
     int subscriptionEnabled;
     uint32_t wakeupMode;
     uint32_t wakeupMs;
+    uint8_t wakeupId;
     int wakeupCalls;
     int wakeupResult;
 } FakeRegister;
 
-static int fake_wakeup(uint32_t mode, uint32_t durationMs, void* userData)
+static int fake_wakeup(uint32_t mode, uint32_t durationMs, uint8_t wakeupId, void* userData)
 {
     FakeRegister* reg = (FakeRegister*)userData;
     reg->wakeupMode = mode;
     reg->wakeupMs = durationMs;
+    reg->wakeupId = wakeupId;
     reg->wakeupCalls++;
     return reg->wakeupResult;
 }
@@ -132,22 +134,33 @@ static void run_protocol_tests(void)
     };
 
     expect_response("PING", "OK PONG\n", &config);
+    expect_response("wakeup 3 0xffffff 0xff", "OK WAKEUP mode=3 duration_ms=16777215 id=255\n",
+                    &config);
+    if (reg.wakeupId != 255) {
+        fprintf(stderr, "Wakeup ID was not forwarded to the callback\n");
+        exit(1);
+    }
     expect_response("WAKEUP 2 5000", "OK WAKEUP mode=2 duration_ms=5000\n", &config);
-    if (reg.wakeupMode != 2 || reg.wakeupMs != 5000 || reg.wakeupCalls != 1) {
+    if (reg.wakeupMode != 2 || reg.wakeupMs != 5000 || reg.wakeupId != 0 || reg.wakeupCalls != 2) {
         fprintf(stderr, "Wakeup callback parameters failed\n");
         exit(1);
     }
-    expect_response("WAKEUP 1 0", "OK WAKEUP mode=1 duration_ms=0\n", &config);
-    expect_response("wakeup 3 0xffffff", "OK WAKEUP mode=3 duration_ms=16777215\n", &config);
+    expect_response("WAKEUP 1 1", "OK WAKEUP mode=1 duration_ms=1\n", &config);
+    expect_response("WAKEUP 1 1 0", "OK WAKEUP mode=1 duration_ms=1 id=0\n", &config);
     expect_response("WAKEUP 0 1", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 4 1", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
+    expect_response("WAKEUP 1 0", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 1 -1", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 1 16777216", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 1 4294967296", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 1 xyz", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 1", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
     expect_response("WAKEUP 1 2 extra", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
-    if (reg.wakeupCalls != 3) {
+    expect_response("WAKEUP 1 2 -1", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
+    expect_response("WAKEUP 1 2 256", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
+    expect_response("WAKEUP 1 2 4294967296", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
+    expect_response("WAKEUP 1 2 32 extra", "ERR INVALID_WAKEUP_PARAMETERS\n", &config);
+    if (reg.wakeupCalls != 4) {
         fprintf(stderr, "Invalid wakeup invoked callback\n");
         exit(1);
     }
@@ -322,7 +335,7 @@ static void run_tcp_integration_test(void)
     }
 
     send_and_expect(clientSocket, "PING\n", "OK PONG\n");
-    send_and_expect(clientSocket, "WAKEUP 3 1500\n", "OK WAKEUP mode=3 duration_ms=1500\n");
+    send_and_expect(clientSocket, "WAKEUP 3 1500 32\n", "OK WAKEUP mode=3 duration_ms=1500 id=32\n");
     send_and_expect(clientSocket, "WRITE 0x08C8 0x04000000\n",
                     "OK WRITE 0x08C8 0x04000000 READBACK 0x04000000\n");
     send_and_expect(clientSocket, "READ 0x08C8\n",

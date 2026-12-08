@@ -25,6 +25,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(Path(__file__).with_name("config.example.json").read_text())
         self.config["ids"] = list(range(256))
+        self.config["multi_terminal"] = False  # Legacy single-terminal regression.
         self.case = {"case": "m3_id166_r1", "mode": 3, "id": 166, "repeat": 1}
 
     def test_all_768_unique_cases(self):
@@ -109,6 +110,7 @@ class Tests(unittest.TestCase):
             clock.sleep(timeout)
             return clock.now >= 5
         terminal.awake.side_effect = awake
+        terminal.recovery_not_before=0.0
         stopped = []
         tx.stop_signal.side_effect = lambda: stopped.append(clock.now)
         with patch.object(run, "prepare_sleep", return_value=0.0), \
@@ -131,7 +133,7 @@ class Tests(unittest.TestCase):
                 patch.object(run, "wait_terminal_ready"), \
                 patch.object(run.time, "monotonic", lambda: clock.now), \
                 patch.object(run.time, "sleep", clock.sleep):
-            result = run.run_attempt(tx, terminal, self.config, self.case)
+            result = run.run_attempt(tx, terminal, {**self.config,"min_radio_window_ms":1}, self.case)
         self.assertEqual(result["status"], "WAKE_TIMEOUT")
 
     def test_three_failed_attempts_then_final_timeout(self):
@@ -192,7 +194,7 @@ class Tests(unittest.TestCase):
 
     def test_missing_timer_recovery_stops_without_manual_prompt(self):
         clock = Clock()
-        terminal = Mock()
+        terminal = Mock(recovery_not_before=0.0)
         terminal.awake.side_effect = lambda timeout: (clock.sleep(timeout) and False)
         with patch.object(run.time, "monotonic", lambda: clock.now), \
                 patch.object(run.time, "sleep", clock.sleep), self.assertRaises(RuntimeError):
@@ -298,7 +300,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(run.main(["--config", str(config_path), "--resume", str(output)]), 1)
                 case_runner.assert_not_called()
             summary = json.loads((output / "summary.json").read_text())
-            self.assertEqual(summary["counts"], {"PASS": 1, "WAKE_TIMEOUT": 1, "ERROR": 0})
+            self.assertEqual(summary["counts"], {"PASS": 1, "WAKE_TIMEOUT": 1, "FALSE_WAKE": 0, "ERROR": 0})
             self.assertTrue((output / "results.csv").exists())
 
     def test_two_ids_wait_driver_completion_without_p_or_q(self):

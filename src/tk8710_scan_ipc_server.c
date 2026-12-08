@@ -57,6 +57,7 @@ void TK8710ScanSetHandlers(int (*start)(uint32_t, uint32_t, int), int (*restore)
     g_restore_handler = restore;
 }
 void TK8710ScanConfigLock(void) { pthread_mutex_lock(&g_config_lock); }
+int TK8710ScanConfigTryLock(void) { return pthread_mutex_trylock(&g_config_lock) == 0; }
 void TK8710ScanConfigUnlock(void) { pthread_mutex_unlock(&g_config_lock); }
 int TK8710ScanTaskIsActive(void)
 {

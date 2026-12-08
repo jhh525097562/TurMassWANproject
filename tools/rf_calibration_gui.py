@@ -25,6 +25,12 @@ MAX_RESPONSE_LENGTH = 1024
 AUTO_LOG_REFRESH_MS = 1000
 LOG_RESPONSE_RE = re.compile(r"^(?:OK|EVENT) LOG seq=(\d+)\b")
 STARTUP_LOG_NAME = "TK8710_RF_Test_GUI_startup.log"
+TEST_MODES = (
+    "0 直流校准",
+    "1 发送功率测试",
+    "2 接收灵敏度",
+    "3 唤醒信号发送测试",
+)
 
 
 def application_root() -> Path:
@@ -102,6 +108,13 @@ def pack_dc_word(i_dc: int, q_dc: int) -> int:
     return ((i_dc & 0xFFFF) << 16) | (q_dc & 0xFFFF)
 
 
+def validate_wakeup_parameters(mode: int, duration_ms: int, wakeup_id: int) -> None:
+    if not 1 <= mode <= 3 or not 1 <= duration_ms <= 0xFFFFFF:
+        raise ValueError("唤醒模式范围1~3，时长范围1~16777215 ms")
+    if not 0 <= wakeup_id <= 0xFF:
+        raise ValueError("唤醒 ID 范围0~255")
+
+
 def build_service_arguments(
     executable: Path,
     mode: int,
@@ -113,6 +126,7 @@ def build_service_arguments(
     port: int,
     wakeup_mode: int = 2,
     wakeup_ms: int = 5000,
+    wakeup_id: int = 0,
 ):
     arguments = [
         str(executable),
@@ -128,14 +142,15 @@ def build_service_arguments(
         str(port),
     ]
     if test_select == 3:
-        if not 1 <= wakeup_mode <= 3 or not 0 <= wakeup_ms <= 0xFFFFFF:
-            raise ValueError("唤醒模式范围1~3，时长范围0~16777215 ms")
+        validate_wakeup_parameters(wakeup_mode, wakeup_ms, wakeup_id)
         arguments.extend(["--wakeup-mode", str(wakeup_mode), "--wakeup-ms", str(wakeup_ms)])
+        if wakeup_id != 0:
+            arguments.extend(["--wakeup-id", str(wakeup_id)])
     return arguments
 
 
 class RfCalibrationClient:
-    """Line-based client for the Test8710RFTxTone RF calibration server."""
+    """Line-based client for the Test8710RFTest RF calibration server."""
 
     def __init__(self, timeout: float = 3.0) -> None:
         self.timeout = timeout
@@ -300,11 +315,15 @@ class RfCalibrationClient:
             )
         return readback
 
-    def send_wakeup(self, mode: int, duration_ms: int) -> str:
-        if not 1 <= mode <= 3 or not 0 <= duration_ms <= 0xFFFFFF:
-            raise ValueError("唤醒模式范围1~3，时长范围0~16777215 ms")
-        response = self.command(f"WAKEUP {mode} {duration_ms}")
-        if response != f"OK WAKEUP mode={mode} duration_ms={duration_ms}":
+    def send_wakeup(self, mode: int, duration_ms: int, wakeup_id: int = 0) -> str:
+        validate_wakeup_parameters(mode, duration_ms, wakeup_id)
+        command = f"WAKEUP {mode} {duration_ms}"
+        expected = f"OK WAKEUP mode={mode} duration_ms={duration_ms}"
+        if wakeup_id != 0:
+            command += f" {wakeup_id}"
+            expected += f" id={wakeup_id}"
+        response = self.command(command)
+        if response != expected:
             raise RuntimeError(f"WAKEUP响应格式异常: {response}")
         return response
 
@@ -357,9 +376,10 @@ class RfCalibrationApp:
         self.frequency_var = tk.StringVar(value="509100000")
         self.gain_var = tk.StringVar(value="42")
         self.rx_gain_var = tk.StringVar(value="0x7e")
-        self.test_select_var = tk.StringVar(value="0")
+        self.test_select_var = tk.StringVar(value=TEST_MODES[0])
         self.wakeup_mode_var = tk.StringVar(value="2")
         self.wakeup_ms_var = tk.StringVar(value="5000")
+        self.wakeup_id_var = tk.StringVar(value="0")
         self.auto_log_var = tk.IntVar(value=1)
         self.address_var = tk.StringVar(value=f"0x{DEFAULT_REGISTER:04X}")
         self.value_var = tk.StringVar(value="0x00000000")
@@ -419,9 +439,9 @@ class RfCalibrationApp:
                 self.ttk.Combobox(
                     frame,
                     textvariable=variable,
-                    values=("0", "1", "2", "3"),
+                    values=TEST_MODES,
                     state="readonly",
-                    width=12,
+                    width=24,
                 ).grid(row=row, column=column + 1, padx=(5, 12), pady=(8, 0), sticky="w")
             else:
                 self.ttk.Entry(frame, textvariable=variable, width=14).grid(
@@ -433,9 +453,6 @@ class RfCalibrationApp:
         self.ttk.Button(frame, text="停止服务", command=self._stop_service).grid(
             row=3, column=2, columnspan=2, pady=(8, 0), sticky="w"
         )
-        self.ttk.Label(frame, text="0=去直流  1=功率  2=灵敏度  3=唤醒发送").grid(
-            row=3, column=4, columnspan=3, pady=(8, 0), sticky="w"
-        )
         frame.columnconfigure(1, weight=1)
 
     def _build_wakeup_frame(self, parent) -> None:
@@ -446,12 +463,16 @@ class RfCalibrationApp:
             frame, textvariable=self.wakeup_mode_var, values=("1", "2", "3"),
             state="readonly", width=8,
         ).grid(row=0, column=1, padx=(5, 15))
-        self.ttk.Label(frame, text="唤醒时长ms（0~16777215）").grid(row=0, column=2, sticky="w")
+        self.ttk.Label(frame, text="唤醒时长ms（1~16777215）").grid(row=0, column=2, sticky="w")
         self.ttk.Entry(frame, textvariable=self.wakeup_ms_var, width=14).grid(
             row=0, column=3, padx=(5, 15)
         )
+        self.ttk.Label(frame, text="唤醒 ID（0~255）").grid(row=0, column=4, sticky="w")
+        self.ttk.Entry(frame, textvariable=self.wakeup_id_var, width=8).grid(
+            row=0, column=5, padx=(5, 15)
+        )
         self.ttk.Button(frame, text="发送唤醒信号", command=self._send_wakeup).grid(
-            row=0, column=4, padx=3
+            row=0, column=6, padx=3
         )
     def _build_register_frame(self, parent) -> None:
         frame = self.ttk.LabelFrame(parent, text="寄存器读写", padding=8)
@@ -753,20 +774,21 @@ class RfCalibrationApp:
     def _wakeup_parameters(self):
         return (
             parse_integer(self.wakeup_mode_var.get(), 1, 3, "唤醒模式"),
-            parse_integer(self.wakeup_ms_var.get(), 0, 0xFFFFFF, "唤醒时长ms"),
+            parse_integer(self.wakeup_ms_var.get(), 1, 0xFFFFFF, "唤醒时长ms"),
+            parse_integer(self.wakeup_id_var.get(), 0, 0xFF, "唤醒 ID"),
         )
 
     def _send_wakeup(self) -> None:
         try:
-            mode, duration_ms = self._wakeup_parameters()
+            mode, duration_ms, wakeup_id = self._wakeup_parameters()
         except ValueError as exc:
             self._log(str(exc))
             return
 
         def task() -> object:
-            return self._require_client().send_wakeup(mode, duration_ms)
+            return self._require_client().send_wakeup(mode, duration_ms, wakeup_id)
 
-        self._run_async("发送唤醒信号", task, lambda response: self._log(str(response)))
+        self._run_async("发送唤醒信号", task, lambda response: self._log(f"唤醒发送已启动。{response}"))
 
     def _get_log(self) -> None:
         def task() -> object:
@@ -850,8 +872,8 @@ class RfCalibrationApp:
             frequency = parse_integer(self.frequency_var.get(), 1, 0xFFFFFFFF, "频率")
             tx_gain = parse_integer(self.gain_var.get(), 0, 0xFF, "TX gain")
             rx_gain = parse_integer(self.rx_gain_var.get(), 0, 0xFF, "RX gain")
-            test_select = parse_integer(self.test_select_var.get(), 0, 3, "测试模式")
-            wakeup_mode, wakeup_ms = self._wakeup_parameters() if test_select == 3 else (2, 5000)
+            test_select = TEST_MODES.index(self.test_select_var.get())
+            wakeup_args = self._wakeup_parameters() if test_select == 3 else ()
         except (ValueError, OSError) as exc:
             self._log(str(exc))
             return
@@ -871,8 +893,7 @@ class RfCalibrationApp:
             test_select,
             host,
             port,
-            wakeup_mode,
-            wakeup_ms,
+            *wakeup_args,
         )
 
         def task() -> object:

@@ -14,10 +14,10 @@ TK8710HalState TK8710HalStatusGetState(void)
 
 int TK8710HalStatusRequireInit(void)
 {
-    return g_halState == TK8710_HAL_STATE_UNINIT ? 0 : 1;
+    return g_halState == TK8710_HAL_STATE_INIT || g_halState == TK8710_HAL_STATE_RUNNING;
 }
 
 int TK8710HalStatusRequireConfigurable(void)
 {
-    return g_halState == TK8710_HAL_STATE_UNINIT ? 0 : 1;
+    return TK8710HalStatusRequireInit();
 }

@@ -65,8 +65,10 @@ class FakeCalibrationHandler(socketserver.StreamRequestHandler):
                     "period_lost=1 loss=3.00 last_valid=1 last_user=7 "
                     "last_rssi=-55 last_snr=18 last_freq=125"
                 )
-            elif len(command) == 3 and command[0] == "WAKEUP":
+            elif len(command) in (3, 4) and command[0] == "WAKEUP":
                 response = f"OK WAKEUP mode={int(command[1])} duration_ms={int(command[2])}"
+                if len(command) == 4:
+                    response += f" id={int(command[3])}"
             elif command == ["LOG"]:
                 response = (
                     "OK LOG seq=7 RX user=7 freq=125Hz rssi=-55 snr=18 "
@@ -198,18 +200,22 @@ class ClientTests(unittest.TestCase):
             self.client.command("UNKNOWN")
 
     def test_send_wakeup_and_boundaries(self):
-        for mode, duration in ((2, 5000), (1, 0), (3, 0xFFFFFF)):
+        for mode, duration in ((2, 5000), (1, 1), (3, 0xFFFFFF)):
             with self.subTest(mode=mode, duration=duration):
                 self.assertEqual(
                     self.client.send_wakeup(mode, duration),
                     f"OK WAKEUP mode={mode} duration_ms={duration}",
                 )
+        self.assertEqual(self.client.send_wakeup(3, 1500, 255), "OK WAKEUP mode=3 duration_ms=1500 id=255")
 
     def test_invalid_wakeup_is_rejected_before_sending(self):
         self.client.command = Mock()
-        for mode, duration in ((0, 1), (4, 1), (1, -1), (1, 0x1000000)):
+        for mode, duration in ((0, 1), (4, 1), (1, -1), (1, 0), (1, 0x1000000)):
             with self.subTest(mode=mode, duration=duration), self.assertRaises(ValueError):
                 self.client.send_wakeup(mode, duration)
+        for wakeup_id in (-1, 256):
+            with self.subTest(wakeup_id=wakeup_id), self.assertRaises(ValueError):
+                self.client.send_wakeup(2, 1500, wakeup_id)
         self.client.command.assert_not_called()
 
     def test_wakeup_server_failure_is_reported(self):
@@ -239,19 +245,28 @@ class ServiceArgumentTests(unittest.TestCase):
     def test_wakeup_arguments_only_apply_to_mode_three(self):
         executable = REPO_ROOT / "build_jtool" / "Test8710RFTest.exe"
         arguments = build_service_arguments(
-            executable, 6, 509100000, 42, 126, 3, "127.0.0.1", 12879, 3, 1234,
+            executable, 6, 509100000, 42, 126, 3, "127.0.0.1", 12879, 3, 1234, 255,
         )
         self.assertEqual(arguments[1:6], ["6", "509100000", "42", "126", "3"])
-        self.assertEqual(arguments[-4:], ["--wakeup-mode", "3", "--wakeup-ms", "1234"])
+        self.assertEqual(arguments[-6:], ["--wakeup-mode", "3", "--wakeup-ms", "1234", "--wakeup-id", "255"])
         with self.assertRaises(ValueError):
             build_service_arguments(
                 executable, 6, 509100000, 42, 126, 3, "127.0.0.1", 12879, 4, 1234,
+            )
+        with self.assertRaises(ValueError):
+            build_service_arguments(
+                executable, 6, 509100000, 42, 126, 3, "127.0.0.1", 12879, 2, 0,
+            )
+        with self.assertRaises(ValueError):
+            build_service_arguments(
+                executable, 6, 509100000, 42, 126, 3, "127.0.0.1", 12879, 2, 1234, 256,
             )
 
     def test_wakeup_button_captures_parameters_before_worker_runs(self):
         app = object.__new__(RfCalibrationApp)
         app.wakeup_mode_var = SimpleNamespace(get=Mock(return_value="3"))
         app.wakeup_ms_var = SimpleNamespace(get=Mock(return_value="1200"))
+        app.wakeup_id_var = SimpleNamespace(get=Mock(return_value="0x20"))
         app._run_async = Mock()
         app._log = Mock()
         client = SimpleNamespace(send_wakeup=Mock(return_value="OK WAKEUP"))
@@ -261,14 +276,15 @@ class ServiceArgumentTests(unittest.TestCase):
         _, task, on_success = app._run_async.call_args.args
         app.wakeup_mode_var.get.side_effect = AssertionError("Tk read in worker")
         app.wakeup_ms_var.get.side_effect = AssertionError("Tk read in worker")
+        app.wakeup_id_var.get.side_effect = AssertionError("Tk read in worker")
         on_success(task())
-        client.send_wakeup.assert_called_once_with(3, 1200)
-        app._log.assert_called_once_with("OK WAKEUP")
+        client.send_wakeup.assert_called_once_with(3, 1200, 32)
+        app._log.assert_called_once_with("唤醒发送已启动。OK WAKEUP")
 
     def test_wakeup_button_rejects_invalid_duration(self):
         app = object.__new__(RfCalibrationApp)
         app.wakeup_mode_var = SimpleNamespace(get=lambda: "2")
-        app.wakeup_ms_var = SimpleNamespace(get=lambda: "16777216")
+        app.wakeup_ms_var = SimpleNamespace(get=lambda: "0")
         app._run_async = Mock()
         app._log = Mock()
         app._send_wakeup()

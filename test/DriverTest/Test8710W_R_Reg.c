@@ -93,7 +93,7 @@ static void read_register(void);
 static void write_register(void);
 static void read_rf_register(void);
 static void write_rf_register(void);
-static void test_register_rw(void);
+static int test_register_rw(uint8_t volatile_only);
 static void show_help(void);
 static void ShowSystemStatus(void);
 static void ShowIrqStatistics(void);
@@ -579,7 +579,7 @@ int main(int argc, char* argv[])
     /* 检查命令行参数 */
     if (argc > 1) {
         if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
-            printf("Usage: %s [--help|-h|--testreg]\n", argv[0]);
+            printf("Usage: %s [--help|-h|--testreg [--volatile-only]]\n", argv[0]);
             printf("  --help, -h: Show this help\n");
             printf("  --testreg: Run register read/write test and exit\n");
             printf("\nExamples:\n");
@@ -587,6 +587,8 @@ int main(int argc, char* argv[])
             printf("  %s --testreg  # Run register test and exit\n", argv[0]);
             return 0;
         } else if (strcmp(argv[1], "--testreg") == 0) {
+            uint8_t volatile_only = argc == 3 && strcmp(argv[2], "--volatile-only") == 0;
+            if (argc != 2 && !volatile_only) return 2;
             /* 命令行参数--testreg：运行寄存器测试后退出 */
             printf("Initializing 8710 for register test...\n");
             ret = TK8710Init(&chipConfig);
@@ -605,10 +607,10 @@ int main(int argc, char* argv[])
             };
             TK8710LogInit(&testLogConfig);
             printf("Running register test...\n");
-            test_register_rw();
-            TK8710Reset(TK8710_RST_STATE_MACHINE);
+            ret = test_register_rw(volatile_only);
+            int reset = TK8710Reset(TK8710_RST_STATE_MACHINE);
             printf("Test completed, exiting.\n");
-            return 0;
+            return ret == TK8710_OK && reset == TK8710_OK ? 0 : 1;
         }
     }
     
@@ -761,14 +763,14 @@ int main(int argc, char* argv[])
 /**
  * @brief 测试寄存器读写功能
  */
-void test_register_rw(void)
+int test_register_rw(uint8_t volatile_only)
 {
     int ret;
     
     printf("\n=== 开始寄存器读写测试 ===\n");
     
     /* 调用TK8710DebugCtrl进行寄存器读写测试 */
-    ret = TK8710DebugCtrl(TK8710_DBG_TYPE_REG_RW, TK8710_DBG_OPT_SET, NULL, NULL);
+    ret = TK8710DebugCtrl(TK8710_DBG_TYPE_REG_RW, TK8710_DBG_OPT_SET, &volatile_only, NULL);
     if (ret == TK8710_OK) {
         printf("寄存器读写测试完成\n");
     } else {
@@ -776,6 +778,7 @@ void test_register_rw(void)
     }
     
     printf("==================\n\n");
+    return ret;
 }
 
 /*============================================================================

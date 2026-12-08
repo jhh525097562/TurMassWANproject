@@ -63,7 +63,7 @@ int main(void)
         "OUT ON", "SET PERIOD 10", "GET PERIOD", "GET STATUS", "GET POS", "GET POS",
         "GET POS", "GET POS",
         "GET PPS", "GET OUT", "GET SYNC", "GET GPS", "GET RMC DIAG",
-        "OUT ON", "SET PERIOD 10"
+        "OUT ON", "SET PERIOD 10", "SET PERIOD 7", "SET PERIOD 7", "SET PERIOD 7"
     };
     static const char* responses[] = {
         "EVENT CPLD_ALIGNED RESULT=PASS READY=1\r\nOK OUT EN=1\r\n",
@@ -77,7 +77,10 @@ int main(void)
         "OK PPS SEEN=1 ALIGN=1\n", "OK OUT EN=1 PERIOD=10\n",
         "OK SYNC STATE=RUNNING\n", "OK GPS ONLINE=1\n",
         "OK RMC_DIAG RMC_OK_SAT=15\n", "OK OUT EN=1\n",
-        "OK PERIOD=10\n"
+        "OK PERIOD=10\n",
+        "OK PERIOD=1 PENDING=1 PPERIOD=7 PCONF=0\n",
+        "OK PERIOD=7 PENDING=1 PPERIOD=8 PCONF=0\n",
+        "OK PERIOD=1 PENDING=0 PPERIOD=0 PCONF=0\n"
     };
     TK8710PpsConfig config;
     TK8710PpsContext context;
@@ -133,6 +136,9 @@ int main(void)
     assert(g_gpio_call_count == 2 && g_gpio_levels[0] == 0 && g_gpio_levels[1] == 1);
     assert(TK8710PpsSetOutput(&context, 1) == TK8710_PPS_OK);
     assert(TK8710PpsSetPeriod(&context, 10) == TK8710_PPS_OK);
+    assert(TK8710PpsSetPeriod(&context, 7) == TK8710_PPS_OK);
+    assert(TK8710PpsSetPeriod(&context, 7) == TK8710_PPS_ERROR_PARSE);
+    assert(TK8710PpsSetPeriod(&context, 7) == TK8710_PPS_ERROR_PARSE);
     TK8710PpsClose(&context);
 
     assert(pthread_join(thread, NULL) == 0);

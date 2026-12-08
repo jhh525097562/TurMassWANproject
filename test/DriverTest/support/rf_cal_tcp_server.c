@@ -192,10 +192,13 @@ int RfCalProcessCommand(const char* command, char* response, size_t responseSize
     if (rf_cal_text_equal(tokens[0], "WAKEUP")) {
         uint32_t mode;
         uint32_t durationMs;
+        uint32_t wakeupId = 0;
 
-        if (tokenCount != 3 || rf_cal_parse_u32(tokens[1], &mode) != 0 ||
+        if ((tokenCount != 3 && tokenCount != 4) || rf_cal_parse_u32(tokens[1], &mode) != 0 ||
             mode < 1 || mode > 3 || rf_cal_parse_u32(tokens[2], &durationMs) != 0 ||
-            durationMs > 0xFFFFFFu) {
+            durationMs == 0 || durationMs > 0xFFFFFFu ||
+            (tokenCount == 4 &&
+             (rf_cal_parse_u32(tokens[3], &wakeupId) != 0 || wakeupId > UINT8_MAX))) {
             snprintf(response, responseSize, "ERR INVALID_WAKEUP_PARAMETERS\n");
             return 0;
         }
@@ -203,9 +206,12 @@ int RfCalProcessCommand(const char* command, char* response, size_t responseSize
             snprintf(response, responseSize, "ERR WAKEUP_UNAVAILABLE\n");
             return 0;
         }
-        ret = config->sendWakeup(mode, durationMs, config->userData);
+        ret = config->sendWakeup(mode, durationMs, (uint8_t)wakeupId, config->userData);
         if (ret != 0) {
             snprintf(response, responseSize, "ERR WAKEUP_FAILED %d\n", ret);
+        } else if (tokenCount == 4) {
+            snprintf(response, responseSize, "OK WAKEUP mode=%u duration_ms=%u id=%u\n",
+                     (unsigned int)mode, (unsigned int)durationMs, (unsigned int)wakeupId);
         } else {
             snprintf(response, responseSize, "OK WAKEUP mode=%u duration_ms=%u\n",
                      (unsigned int)mode, (unsigned int)durationMs);

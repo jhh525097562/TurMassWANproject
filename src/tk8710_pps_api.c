@@ -425,9 +425,19 @@ TK8710PpsError TK8710PpsSetPeriod(TK8710PpsContext* context, uint32_t period)
         return error;
     }
     if (find_value(response, "PERIOD", value, sizeof(value)) == NULL ||
-        parse_u32(value, &actual) != 0 || actual != period) {
+        parse_u32(value, &actual) != 0) {
         return TK8710_PPS_ERROR_PARSE;
     }
+    if (find_value(response, "PENDING", value, sizeof(value)) != NULL) {
+        uint8_t pending;
+        if (parse_bool(value, &pending) != 0) return TK8710_PPS_ERROR_PARSE;
+        if (pending && find_value(response, "PPERIOD", value, sizeof(value)) != NULL) {
+            uint32_t queued;
+            return parse_u32(value, &queued) == 0 && queued == period ?
+                TK8710_PPS_OK : TK8710_PPS_ERROR_PARSE;
+        }
+    }
+    if (actual != period) return TK8710_PPS_ERROR_PARSE;
     return TK8710_PPS_OK;
 }
 

@@ -61,8 +61,43 @@ TK8710HalError TK8710HalStart(void)
     return TK8710_HAL_OK;
 }
 
+TK8710HalError TK8710HalSendWakeup(const wakeUpParam_t* params)
+{
+    if (params == NULL ||
+        params->wakeUpMode < TK8710_WAKEUP_MODE_1 ||
+        params->wakeUpMode > TK8710_WAKEUP_MODE_3 ||
+        params->wakeUpLen == 0 || params->wakeUpLen > 0xffffffu) {
+        return TK8710_HAL_ERROR_PARAM;
+    }
+    if (TK8710HalStatusGetState() != TK8710_HAL_STATE_INIT) {
+        return TK8710_HAL_ERROR_START;
+    }
+
+    /* Even a partial launch can replace the normal radio configuration. */
+    TK8710HalStatusSetState(TK8710_HAL_STATE_WAKEUP);
+    return TK8710PhySendWakeup(params) == TK8710_OK ?
+        TK8710_HAL_OK : TK8710_HAL_ERROR_START;
+}
+
+TK8710HalError TK8710HalGetWakeupStatus(TK8710WakeupStatus* status)
+{
+    if (status == NULL) return TK8710_HAL_ERROR_PARAM;
+    if (TK8710HalStatusGetState() != TK8710_HAL_STATE_WAKEUP) {
+        return TK8710_HAL_ERROR_STATUS;
+    }
+    return TK8710PhyGetWakeupStatus(status) == TK8710_OK ?
+        TK8710_HAL_OK : TK8710_HAL_ERROR_STATUS;
+}
+
 TK8710HalError TK8710HalReset(void)
 {
+    if (TK8710HalStatusGetState() == TK8710_HAL_STATE_WAKEUP &&
+        TK8710PhyCancelWakeup() != TK8710_OK) {
+        TK8710WakeupStatus status;
+        if (TK8710PhyGetWakeupStatus(&status) != TK8710_OK || !status.stopped) {
+            return TK8710_HAL_ERROR_RESET;
+        }
+    }
     if (TRM_PhyReset() != TRM_OK) {
         return TK8710_HAL_ERROR_RESET;
     }

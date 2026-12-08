@@ -63,6 +63,11 @@ int TK8710Reset(uint8_t rstType);
  * 调用方须串行化普通业务控制与唤醒启动，不能与已有普通IRQ处理并发切换。
  */
 int TK8710SendWakeup(wakeUpMode_e mode, uint32_t duration_ms, uint8_t wakeup_id);
+/** 配置唤醒同时发送BCN的天线根数：2/4/6，默认4。
+ * 初始按1/3/5/7/2/4/6/8顺序取指定根数，每16次S0重新随机选择不同组合。
+ * 仅空闲且无待派发完成事件时可调用；配置跨Init/发送保留，普通BCN不受影响。
+ */
+int TK8710SetWakeupAntennaCount(uint8_t count);
 /** 主动取消立即停止，不等待S0。停止失败后仍需检查stopped并复位恢复。 */
 int TK8710CancelWakeup(void);
 int TK8710GetWakeupStatus(TK8710WakeupStatus* status);

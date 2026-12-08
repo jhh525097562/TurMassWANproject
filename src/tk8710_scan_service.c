@@ -81,6 +81,7 @@ static int DoFrequencySweep(uint32_t start_freq, uint32_t end_freq, int sweep_mo
     printf("[扫频] 扫频模式: %d, 速率模式: %d\n", sweep_mode, rate_mode);
     printf("[扫频] 开始配置扫频前置参数\n");
 
+#ifndef TK8710_FACTORY_DESENSE
     int trm_ret = TRM_Deinit();
     if (trm_ret != TRM_OK) {
         return TK8710_HAL_ERROR_RESET;
@@ -91,6 +92,7 @@ static int DoFrequencySweep(uint32_t start_freq, uint32_t end_freq, int sweep_mo
     if (ret != TK8710_OK) {
         return TK8710_HAL_ERROR_RESET;
     }
+#endif
 
     ChiprfConfig rf_config;
     memset(&rf_config, 0, sizeof(rf_config));
@@ -111,7 +113,11 @@ static int DoFrequencySweep(uint32_t start_freq, uint32_t end_freq, int sweep_mo
         .bcn_scan    = 0,
         .ant_en      = 0xFF,
         .rf_sel      = 0xFF,
+#ifdef TK8710_FACTORY_DESENSE
+        .tx_bcn_en   = 0,
+#else
         .tx_bcn_en   = 1,
+#endif
         .ts_sync     = 0,
         .rf_model    = 1,
         .bcnbits     = 0,
@@ -143,12 +149,15 @@ static int DoFrequencySweep(uint32_t start_freq, uint32_t end_freq, int sweep_mo
     slotCfg_t slot_cfg;
     memset(&slot_cfg, 0, sizeof(slot_cfg));
     slot_cfg.msMode = TK8710_MODE_MASTER;
+#ifdef TK8710_FACTORY_DESENSE
+    slot_cfg.local_sync = TK8710_SYNC_MODE_LOCAL;
+#endif
     slot_cfg.plCrcEn = 0;
     slot_cfg.brdUserNum = 1;
     slot_cfg.antEn = 0xFF;
     slot_cfg.rfSel = 0xFF;
     slot_cfg.txBeamCtrlMode = 1;
-    slot_cfg.txBcnAntEn = 0x7f;
+    slot_cfg.txBcnAntEn = chip_config.tx_bcn_en ? 0x7f : 0;
     slot_cfg.rx_delay = 0;
     slot_cfg.md_agc = 1024;
     slot_cfg.brdFreq[0] = 20000.0;
@@ -178,10 +187,10 @@ static int DoFrequencySweep(uint32_t start_freq, uint32_t end_freq, int sweep_mo
         return -1;
     }
 
-    ret = TRM_StartFrequencySweep(start_freq, end_freq, (uint8_t)sweep_mode, rate_mode);
-    if (ret != TRM_OK) {
-        printf("[扫频] TRM_StartFrequencySweep失败: %d\n", ret);
-        return ret;
+    int sweep_ret = TRM_StartFrequencySweep(start_freq, end_freq, (uint8_t)sweep_mode, rate_mode);
+    if (sweep_ret != TRM_OK) {
+        printf("[扫频] TRM_StartFrequencySweep失败: %d\n", sweep_ret);
+        return sweep_ret;
     }
 
     printf("[扫频] 扫频已启动: 起始=%u Hz, 结束=%u Hz, 模式=%d\n",

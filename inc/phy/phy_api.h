@@ -17,6 +17,9 @@ typedef TK8710ConfigType TK8710CfgType;
 int TK8710PhyInit(const ChipCfg* initCfg);
 int TK8710PhyCfg(TK8710CfgType type, const void* params);
 int TK8710PhyStart(uint8_t workType, uint8_t workMode);
+int TK8710PhySendWakeup(const wakeUpParam_t* params);
+int TK8710PhyGetWakeupStatus(TK8710WakeupStatus* status);
+int TK8710PhyCancelWakeup(void);
 int TK8710PhyReset(uint8_t rstType);
 int TK8710PhySendData(TK8710DownlinkType downlinkType, uint8_t index, const uint8_t* data,
     uint16_t dataLen, uint8_t txPower, uint8_t beamType);

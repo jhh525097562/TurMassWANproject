@@ -414,10 +414,12 @@ int TK8710Init(const ChipConfig* initConfig)
 #endif
     
     /* 初始化默认GPIO中断 */
-    TK8710GpioInit(0, TK8710_GPIO_EDGE_RISING, default_gpio_irq_handler, NULL);
-    
-    /* 使能GPIO中断 */
-    TK8710GpioIrqEnable(0, 1);
+    ret = TK8710GpioInit(0, TK8710_GPIO_EDGE_RISING, default_gpio_irq_handler, NULL);
+    if (ret == TK8710_OK) ret = TK8710GpioIrqEnable(0, 1);
+    if (ret != TK8710_OK) {
+        TK8710_LOG_CORE_ERROR("GPIO IRQ setup failed: %d", ret);
+        return ret;
+    }
     
     TK8710_LOG_CORE_INFO("TK8710 initializing...");
 
@@ -529,7 +531,7 @@ int TK8710Init(const ChipConfig* initConfig)
     /* 配置 init_17: 初始化为0 */
     ret = TK8710WriteReg(TK8710_REG_TYPE_GLOBAL, MAC_BASE + offsetof(struct mac, init_17), 0);
     if (ret != TK8710_OK) return ret;
-    
+
 #ifdef PLATFORM_RK3506
     ret = TK8710WriteReg(TK8710_REG_TYPE_GLOBAL, 0xa064, 0x00045003);
     if (ret != TK8710_OK) return ret;
@@ -575,6 +577,7 @@ int TK8710Init(const ChipConfig* initConfig)
 
         // ret = tk8710_rf_write(0xff, 0x8C7e >> 8, 0xBe);
 
+        calibRet = 0;
         ret = TK8710DebugCtrl(TK8710_DBG_TYPE_ACM_CALIBRATE, TK8710_DBG_OPT_EXE,
                             &calibParams, &calibRet);
         TK8710SetAcmCalibrationLogContext(TK8710_ACM_LOG_SOURCE_MANUAL,
@@ -585,7 +588,9 @@ int TK8710Init(const ChipConfig* initConfig)
         if (ret != TK8710_OK) return ret;
         if (ret == TK8710_OK) {
             TK8710_LOG_CORE_INFO("第%d次校准完成，有效校准次数: %d\n", retryCount + 1, calibRet);
+#ifndef TK8710_FACTORY_ACM
             calibSuccess = true;//后续要注释掉
+#endif
             /* 检查校准是否成功：有效校准次数是否达到目标校准次数 */
             if (calibRet >= calibParams.calibCount) {
                 TK8710_LOG_CORE_INFO("ACM校准成功\n");

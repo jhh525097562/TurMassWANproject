@@ -15,6 +15,7 @@ import run
 from serial_probe import detect
 
 HERE = Path(__file__).resolve().parent
+TEST_TYPES={"同配置唤醒":"matching","误唤醒":"false_wakeup","组内全部唤醒":"group_wakeup","混合测试":"mixed"}
 
 
 def enable_dpi_awareness():
@@ -72,7 +73,7 @@ class App:
         root.columnconfigure(0, weight=1)
         root.rowconfigure(4, weight=1)
 
-        ssh = ttk.LabelFrame(root, text="发射端 SSH", padding=8)
+        ssh = ttk.LabelFrame(root, text="发射端 SSH", padding=5)
         ssh.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 4))
         self.entry(ssh, "地址", "host", self.defaults["host"], 0, 0)
         self.entry(ssh, "端口", "ssh_port", self.defaults["ssh_port"], 0, 2, width=7)
@@ -82,7 +83,7 @@ class App:
                    str((HERE / self.defaults["local_bin"]).resolve()), 1, 0, span=6)
         self.button(ssh, "选择程序", self.choose_binary, row=1, column=7)
 
-        terminal = ttk.LabelFrame(root, text="接收终端串口", padding=8)
+        terminal = ttk.LabelFrame(root, text="接收终端串口", padding=5)
         terminal.grid(row=1, column=0, sticky="ew", padx=10, pady=4)
         ttk.Label(terminal, text="串口").grid(row=0, column=0, padx=4)
         self.fields["serial_port"] = tk.StringVar(value=self.defaults["serial_port"])
@@ -91,30 +92,48 @@ class App:
         self.entry(terminal, "波特率", "baudrate", self.defaults["baudrate"], 0, 2, width=12)
         self.entry(terminal, "探测等待秒", "scan_timeout", 3, 0, 4, width=6)
         self.button(terminal, "自动检测（发送 AT+RST）", self.scan, row=0, column=6)
-        ttk.Label(terminal, text="检测会逐个复位可打开的串口设备；多个有日志的端口需手动选择。"
-                  ).grid(row=1, column=0, columnspan=7, sticky="w", padx=4, pady=(6, 0))
+        self.multi = tk.BooleanVar(value=self.defaults.get("multi_terminal",True))
+        ttk.Checkbutton(terminal,text="多终端（自动检测选择全部）",variable=self.multi).grid(
+            row=1,column=0,columnspan=3,sticky="w",padx=4,pady=2)
+        ttk.Label(terminal, text="串口可填auto或COM14,COM15；检测会发送AT+RST。"
+                  ).grid(row=1, column=3, columnspan=4, sticky="w", padx=4, pady=(6, 0))
 
-        test = ttk.LabelFrame(root, text="测试参数", padding=8)
+        test = ttk.LabelFrame(root, text="测试参数", padding=5)
         test.grid(row=2, column=0, sticky="ew", padx=10, pady=4)
         self.entry(test, "模式", "modes", "1,2,3", 0, 0, width=12)
-        self.entry(test, "ID", "ids", "0-255", 0, 2, width=24)
+        self.entry(test, "网关ID/组首", "ids", "0-255", 0, 2, width=24)
         self.entry(test, "频率 Hz", "frequency_hz", self.defaults["frequency_hz"], 0, 4, width=14)
         self.entry(test, "发送 ms", "duration_ms", 5000, 1, 0, width=12)
         self.entry(test, "接收 ms", "receiver_duration_ms", 1000, 1, 2, width=12)
         self.entry(test, "重复次数", "repeats", 1, 1, 4, width=8)
         self.entry(test, "TX增益", "tx_gain", self.defaults["tx_gain"], 2, 0, width=12)
         self.entry(test, "定时唤醒 ms", "timer_wakeup_ms", self.defaults["timer_wakeup_ms"], 2, 2, width=12)
-        ttk.Label(test, text="每项最多尝试3次；定时唤醒自动恢复，3次未检测到无线唤醒则继续下一项。"
-                  ).grid(row=3, column=0, columnspan=6, sticky="w", padx=4, pady=(6, 0))
+        ttk.Label(test,text="测试类型").grid(row=3,column=0,sticky="w",padx=4)
+        self.test_type=tk.StringVar(value="同配置唤醒")
+        type_box=ttk.Combobox(test,textvariable=self.test_type,values=list(TEST_TYPES),state="readonly",width=14)
+        type_box.grid(row=3,column=1,sticky="ew",padx=4)
+        type_box.bind("<<ComboboxSelected>>",self.change_test_type)
+        self.entry(test,"接收ID偏移", "receiver_id_offset",1,3,2,width=10)
+        self.entry(test,"接收模式(0同)","receiver_mode",0,3,4,width=10)
+        self.entry(test,"接收频率(0同)","receiver_frequency_hz",0,2,4,width=12)
+        self.entry(test,"恢复裕量 ms","recovery_margin_ms",self.defaults.get("recovery_margin_ms",1000),4,0,width=10)
+        self.entry(test,"稳定等待 ms","ready_guard_ms",self.defaults.get("ready_guard_ms",500),4,2,width=10)
+        self.entry(test,"最小窗口 ms","min_radio_window_ms",self.defaults.get("min_radio_window_ms",2000),4,4,width=10)
 
         controls = ttk.Frame(root)
-        controls.grid(row=3, column=0, sticky="ew", padx=10, pady=6)
+        controls.grid(row=3, column=0, sticky="ew", padx=10, pady=4)
         self.button(controls, "开始测试", self.start, row=0, column=0)
         self.button(controls, "从结果目录继续", self.resume, row=0, column=1)
         self.stop_button = ttk.Button(controls, text="停止", command=self.stop, state="disabled")
         self.stop_button.grid(row=0, column=3, padx=4)
         self.status = tk.StringVar(value="待机：先检测终端串口，再开始测试")
-        ttk.Label(controls, textvariable=self.status).grid(row=1, column=0, columnspan=4, sticky="w", pady=6)
+        ttk.Label(controls, textvariable=self.status,wraplength=540).grid(row=1, column=0, columnspan=4, sticky="w", pady=6)
+        self.device_count = tk.StringVar(value="参与测试设备：待确认")
+        ttk.Label(controls,textvariable=self.device_count,foreground="#147d92").grid(
+            row=1,column=4,sticky="e",padx=(12,0),pady=6)
+        controls.columnconfigure(4,weight=1)
+        self.fields["serial_port"].trace_add("write",lambda *args:self.update_device_selection())
+        self.update_device_selection()
 
         self.log = ScrolledText(root, wrap="word", height=12, state="disabled")
         self.log.grid(row=4, column=0, sticky="nsew", padx=10, pady=(0, 10))
@@ -122,15 +141,37 @@ class App:
         root.after(100, self.poll)
 
     def entry(self, parent, label, key, value, row, column, span=1, **kwargs):
-        ttk.Label(parent, text=label).grid(row=row, column=column, sticky="w", padx=4, pady=4)
+        ttk.Label(parent, text=label).grid(row=row, column=column, sticky="w", padx=4, pady=2)
         self.fields[key] = tk.StringVar(value=str(value))
         ttk.Entry(parent, textvariable=self.fields[key], **kwargs).grid(
-            row=row, column=column+1, columnspan=span, sticky="ew", padx=4, pady=4)
+            row=row, column=column+1, columnspan=span, sticky="ew", padx=4, pady=2)
         parent.columnconfigure(column+1, weight=1)
+
+    def update_device_selection(self):
+        if self.busy():return
+        text=self.fields["serial_port"].get().strip()
+        if not text or text.lower()=="auto":
+            self.device_count.set("参与测试设备：待检测")
+        else:
+            ports={p.strip().upper() for p in text.replace("，",",").split(",") if p.strip()}
+            self.device_count.set(f"已选择设备：{len(ports)} 台（运行时确认）")
+
+    def handle_device_count(self, line):
+        if not line.startswith("TEST_DEVICES "):return
+        try:
+            payload=json.loads(line[len("TEST_DEVICES "):])
+            ports=payload["ports"]
+            if (not isinstance(ports,list) or not ports or
+                    not all(isinstance(p,str) and p for p in ports) or
+                    payload.get("count")!=len(ports)):
+                return
+            self.device_count.set(f"参与测试设备：{len(ports)} 台")
+        except (ValueError,KeyError,TypeError):
+            return
 
     def button(self, parent, text, command, **grid):
         button = ttk.Button(parent, text=text, command=command)
-        button.grid(**grid, padx=4, pady=4)
+        button.grid(**grid, padx=4, pady=2)
         self.buttons.append(button)
 
     def append(self, text):
@@ -181,13 +222,32 @@ class App:
                 self.events.put(("scan_error", str(exc)))
         threading.Thread(target=work, daemon=True).start()
 
+    def change_test_type(self, event=None):
+        if self.test_type.get()=="混合测试":
+            self.status.set("混合测试：同配置→误唤醒→组内全唤醒；组唤醒遍历所填ID涉及的全部组")
+            return
+        if self.test_type.get()=="组内全部唤醒":
+            try:
+                if set(parse_numbers(self.fields["ids"].get()))==set(range(256)):
+                    self.fields["ids"].set("0,32,64,96,128,160,192,224")
+            except ValueError:
+                pass
+            self.status.set("组内全部唤醒：填写组首ID，如32；终端自动遍历32～63，网关固定发32")
+        elif self.test_type.get()=="误唤醒":
+            self.status.set("误唤醒：自动避开组首广播范围；终端组内被预期唤醒不算误唤醒")
+
     def config(self):
         config = dict(self.defaults)
+        config["multi_terminal"]=self.multi.get()
+        config["test_type"]=TEST_TYPES[self.test_type.get()]
+        for key in ("receiver_id_offset","receiver_mode","receiver_frequency_hz"):
+            config[key]=int(self.fields[key].get())
         if not config.get("known_hosts") and (HERE / "known_hosts.local").exists():
             config["known_hosts"] = str(HERE / "known_hosts.local")
         for key in ("host", "username", "serial_port", "local_bin"):
             config[key] = self.fields[key].get().strip()
-        for key in ("ssh_port", "baudrate", "frequency_hz", "duration_ms", "receiver_duration_ms", "repeats", "tx_gain", "timer_wakeup_ms"):
+        for key in ("ssh_port", "baudrate", "frequency_hz", "duration_ms", "receiver_duration_ms", "repeats", "tx_gain", "timer_wakeup_ms",
+                    "recovery_margin_ms","ready_guard_ms","min_radio_window_ms"):
             config[key] = int(self.fields[key].get())
         config["modes"] = parse_numbers(self.fields["modes"].get())
         config["ids"] = parse_numbers(self.fields["ids"].get())
@@ -224,6 +284,7 @@ class App:
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             process = self.process
+            self.device_count.set("参与测试设备：正在确认…")
             self.status.set("测试运行中：自动定时恢复，每项最多3次，结果自动保存")
             self.set_buttons()
             def read():
@@ -243,11 +304,17 @@ class App:
                 saved = json.loads((Path(path)/"config.json").read_text(encoding="utf-8"))
                 run.validate(saved)
                 self.defaults = saved
+                self.multi.set(saved.get("multi_terminal",False))
+                self.test_type.set(next(label for label,value in TEST_TYPES.items() if value==saved.get("test_type","matching")))
+                for key in ("receiver_id_offset","receiver_mode","receiver_frequency_hz"):
+                    self.fields[key].set(str(saved.get(key,1 if key=="receiver_id_offset" else 0)))
                 for key in ("host", "ssh_port", "username", "serial_port", "baudrate", "local_bin",
                             "frequency_hz", "duration_ms", "receiver_duration_ms", "repeats"):
                     self.fields[key].set(str(saved[key]))
                 self.fields["tx_gain"].set(str(saved["tx_gain"]))
                 self.fields["timer_wakeup_ms"].set(str(saved["timer_wakeup_ms"]))
+                for key,default in (("recovery_margin_ms",1000),("ready_guard_ms",500),("min_radio_window_ms",2000)):
+                    self.fields[key].set(str(saved.get(key,default)))
                 for key in ("modes", "ids"):
                     self.fields[key].set(",".join(map(str, saved[key])))
                 self.start(path)
@@ -267,6 +334,7 @@ class App:
                 kind, data = self.events.get_nowait()
                 if kind in ("log", "output"):
                     self.append(data)
+                    if kind=="output":self.handle_device_count(data.strip())
                 elif kind in ("scan_done", "scan_error"):
                     self.scanning = False
                     if kind == "scan_error":
@@ -277,16 +345,16 @@ class App:
                         self.append("串口探测记录：" + path)
                         if cancelled:
                             self.status.set("串口检测已取消")
-                        elif len(matches) == 1:
-                            self.fields["serial_port"].set(matches[0])
-                            self.status.set("已检测到终端：" + matches[0])
+                        elif matches and (self.multi.get() or len(matches)==1):
+                            self.fields["serial_port"].set(",".join(matches) if self.multi.get() else matches[0])
+                            self.status.set(f"已检测到{len(matches)}个终端：" + ", ".join(matches))
                         else:
                             self.fields["serial_port"].set("")
                             self.status.set("未找到终端" if not matches else "多个串口有日志，请从列表选择")
                     self.set_buttons()
                 elif kind == "finished":
                     self.process = None
-                    self.status.set({0: "测试完成", 1: "遍历完成，存在3次尝试均失败的项",
+                    self.status.set({0: "测试完成", 1: "测试完成，存在未唤醒/误唤醒/终端异常，见逐终端结果",
                                      2: "已停止，请查看日志和结果"}.get(data, f"进程异常退出：{data}"))
                     self.set_buttons()
         except queue.Empty:

@@ -57,6 +57,10 @@ typedef struct {
 TK8710HalError TK8710HalInit(const TK8710HalInitCfg* cfg);
 TK8710HalError TK8710HalCfg(const void* slotCfg);
 TK8710HalError TK8710HalStart(void);
+/* Asynchronous RF transmission using the configured local RF frequency.
+ * Call after Init and before Start. Reinitialize before resuming business. */
+TK8710HalError TK8710HalSendWakeup(const wakeUpParam_t* params);
+TK8710HalError TK8710HalGetWakeupStatus(TK8710WakeupStatus* status);
 TK8710HalError TK8710HalReset(void);
 TK8710HalError TK8710HalSendData(TK8710DownlinkType downlinkType,
     uint32_t userId_brdIndex,

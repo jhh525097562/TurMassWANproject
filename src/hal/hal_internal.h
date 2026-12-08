@@ -8,6 +8,7 @@ typedef enum {
     TK8710_HAL_STATE_UNINIT = 0,
     TK8710_HAL_STATE_INIT,
     TK8710_HAL_STATE_RUNNING,
+    TK8710_HAL_STATE_WAKEUP,
 } TK8710HalState;
 
 void TK8710HalCbStore(const TK8710HalTrmCfg* cfg);

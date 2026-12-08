@@ -116,15 +116,12 @@ function Receive-GatewayReplies {
                 continue
             }
 
-            $key = if ($reply.gwid) {
-                [string]$reply.gwid
-            }
-            elseif ($reply.mac) {
-                [string]$reply.mac
-            }
-            else {
-                [string]$remote.Address
-            }
+            # Gateway IDs may be identical on freshly flashed devices. Use the
+            # actual reply source and reported MAC to deduplicate retransmits.
+            # Ignore source UDP port, reported IP and receiving PC interface:
+            # these may differ between broadcast and unicast discovery.
+            $normalizedMac = ([string]$reply.mac).Trim().ToLowerInvariant().Replace('-', ':')
+            $key = ConvertTo-Json -InputObject @([string]$remote.Address, $normalizedMac) -Compress
 
             $Results[$key] = [pscustomobject]@{
                 GatewayId      = [string]$reply.gwid
@@ -133,6 +130,7 @@ function Receive-GatewayReplies {
                 MAC            = [string]$reply.mac
                 ActiveInterface = [string]$reply.active_iface
                 ReceivedVia    = $LocalAddress
+                DuplicateId    = $false
             }
         }
         catch [System.Management.Automation.RuntimeException] {
@@ -145,6 +143,25 @@ function Receive-GatewayReplies {
                 Write-Warning "Failed to receive discovery response: $($_.Exception.Message)"
             }
         }
+    }
+}
+
+function Set-GatewayIdConflicts {
+    param([Parameter(Mandatory = $true)][hashtable]$Results)
+
+    foreach ($entry in $Results.Values) {
+        $entry.DuplicateId = $false
+    }
+    $groups = @($Results.Values |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_.GatewayId) } |
+        Group-Object GatewayId |
+        Where-Object { $_.Count -gt 1 })
+    foreach ($group in $groups) {
+        foreach ($entry in $group.Group) {
+            $entry.DuplicateId = $true
+        }
+        $endpoints = ($group.Group | ForEach-Object { "$($_.SourceIP) [$($_.MAC)]" }) -join ', '
+        Write-Warning "Duplicate GatewayId '$($group.Name)' in $($group.Count) discovery entries: $endpoints. Check device IDs; separate interfaces of one device can also produce multiple entries."
     }
 }
 
@@ -239,9 +256,10 @@ if ($results.Count -eq 0) {
     exit 1
 }
 
-Write-Host "Discovered $($results.Count) gateway(s):" -ForegroundColor Green
+Set-GatewayIdConflicts -Results $results
+Write-Host "Discovered $($results.Count) gateway endpoint(s):" -ForegroundColor Green
 $results.Values |
     Sort-Object GatewayId, ReportedIP |
-    Format-Table GatewayId, ReportedIP, SourceIP, MAC, ActiveInterface, ReceivedVia -AutoSize
+    Format-Table GatewayId, DuplicateId, ReportedIP, SourceIP, MAC, ActiveInterface, ReceivedVia -AutoSize
 
 exit 0

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>四天线同时同频 · 同配置唤醒测试报告</title>
+<style>
+:root{--ink:#183348;--muted:#536877;--line:#dbe3e9;--teal:#147d92;--bg:#f2f5f7}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 "Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+header{padding:34px max(24px,calc((100vw - 1260px)/2));background:#123346;color:#fff}header p{margin:8px 0;color:#d2e6ee}
+main{max-width:1310px;margin:auto;padding:22px}nav{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+a{color:#116b88}header a{color:#d2e6ee}.panel,article{background:white;border:1px solid var(--line);border-radius:12px;padding:24px;margin:18px 0}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.card{padding:18px;background:white;border:1px solid var(--line);border-radius:10px}.card b{display:block;font-size:29px;color:var(--teal)}.card small{color:var(--muted)}
+h1{font-size:27px;line-height:1.5;margin:0}h2{font-size:23px;margin:30px 0 14px}h3{font-size:18px}h4{font-size:16px;border-left:4px solid var(--teal);padding-left:10px}
+.notice,aside{border-left:4px solid #d99228;background:#fff5df;padding:12px 16px;margin:16px 0}.muted{color:var(--muted);font-size:13px}
+.controls{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin:18px 0}.controls label{display:flex;flex-direction:column;font-size:13px;gap:5px}
+select,input,button{font:inherit;border:1px solid #b7c8d4;border-radius:6px;padding:7px 10px;background:white;color:var(--ink)}button{cursor:pointer}button:hover{border-color:var(--teal)}
+.scroll{overflow:auto;max-width:100%}table{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0}th{background:#eaf1f5;text-align:left;white-space:nowrap}td,th{padding:8px 11px;border-bottom:1px solid var(--line)}td{vertical-align:top}tbody tr:hover{background:#f3f9fa}
+article td{overflow-wrap:anywhere}article td:first-child{min-width:85px}code{font:13px Consolas,monospace;background:#edf3f5;padding:2px 4px;overflow-wrap:anywhere}pre{overflow:auto;background:#edf3f5;padding:14px}pre code{white-space:pre}.chart{width:100%;height:auto;margin:14px 0;display:block}
+.mode-grid{margin-bottom:25px}.heatrow{display:grid;grid-template-columns:105px repeat(32,minmax(20px,1fr));gap:2px;min-width:900px;margin:3px 0}.heatrow .label{font-size:12px;line-height:27px}
+.cell{padding:0;height:27px;border:0;border-radius:2px;font:10px/27px Consolas,monospace;color:#183348}.cell:focus{outline:3px solid #123346}.cell.dim{opacity:.2}.cell.partial{box-shadow:inset 0 -3px #1d507c}.cell.no-data{color:#65727a}.cell.selected{outline:3px solid #081d32;z-index:1}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px}.swatch{display:inline-block;width:17px;height:13px;vertical-align:middle;margin-right:4px}.detail{padding:14px 18px;background:#eef7fa;border:1px solid #bfd8e1;min-height:100px;border-radius:8px}
+.placeholder{border:2px dashed #b6c7d2;background:#f6f9fa;padding:18px;border-radius:8px}.bar{height:15px;background:#e5e7eb;border-radius:3px;overflow:hidden}.bar span{display:block;height:100%;background:#147d92}
+@media(max-width:850px){.cards{grid-template-columns:repeat(2,1fr)}main{padding:12px}.panel,article{padding:16px}h1{font-size:23px}}
+@media print{header{padding:10px;background:white;color:#183348}.controls,nav{display:none}.panel,article{border:0;padding:0}.cards{grid-template-columns:repeat(4,1fr)}body{background:white}.scroll{overflow:visible}.mode-grid{break-inside:avoid}article h2{break-after:avoid}.chart{break-inside:avoid}}
+</style></head><body>
+<header><h1>四天线同时同频 · 同配置唤醒测试报告</h1><p>批次 20261201_182405_0234c46b　｜　16 个终端　｜　2026-12-01～12-02　｜　模式 3 未测</p>
+<p>基于原始逐终端、逐次记录重建；保留工具原标签，明确异常和中断范围。</p></header>
+<main><nav><a href="#overview">总体结果</a><a href="#explorer">设备／模式／ID明细</a><a href="#pending">预留结果</a><a href="#narrative">完整测试报告</a><a href="唤醒测试报告.md">Markdown</a><a href="设备模式ID明细.csv">下载ID明细CSV</a></nav>
+<section id="overview"><div class="cards" id="cards"></div>
+<div class="notice"><strong>统计限制：</strong>本批次中途停止；完整项 4442／计划 7680。原最终 ERROR 中 9778 项有成功历史；重建成功与异常并行保留。有效样本口径不代表测试流程无偏，不能只用接近100%的重试结果评价RF性能。</div>
+<div class="panel"><h2>模式与设备总览</h2><p class="muted">主成功率按有效尝试样本加权；三次内曾成功以完整终端重复项为分母。模式2部分完成，模式3未测。</p><div class="scroll"><table><thead><tr><th>模式</th><th>成功／有效尝试</th><th>单次成功率</th><th>三次内曾成功／终端项</th><th>三次内比例</th><th>异常尝试</th></tr></thead><tbody id="mode-summary"></tbody></table></div></div></section>
+<section class="panel" id="explorer"><h2>交互查看：设备、模式与ID</h2>
+<div class="controls"><label>终端设备<select id="port"></select></label><label>唤醒模式<select id="mode"><option value="0">全部模式</option><option value="1" selected>模式1</option><option value="2">模式2（部分）</option><option value="3">模式3（未测）</option></select></label>
+<label>显示指标<select id="metric"><option value="rate">单次尝试成功率</option><option value="eventual_rate">三次内曾成功比例</option><option value="first_rate">首次尝试成功率</option><option value="error_rate">异常尝试比例</option></select></label>
+<label>ID组<select id="group"><option value="-1">全部8组</option></select></label><label>表格筛选<select id="filter"><option value="all">全部ID（含未测）</option><option value="low">单次成功率低于90%</option><option value="errors">有流程异常</option><option value="partial">重复不足10次／未测</option></select></label></div>
+<p id="scope" class="muted"></p><div class="legend"><span><i class="swatch" style="background:#d95f4b"></i>成功率0%</span><span><i class="swatch" style="background:#f4d06f"></i>50%</span><span><i class="swatch" style="background:#66b68b"></i>100%</span><span><i class="swatch" style="background:#e5e7eb"></i>未测／无有效样本</span><span>底部蓝线：只完成部分独立重复</span></div>
+<p class="muted">每行一组32个ID，每格显示绝对ID。悬停查看分子分母；点击固定详情。异常指标颜色反向：低异常为绿，高异常为红。</p>
+<div id="heatmaps" class="scroll"></div><div id="detail" class="detail" aria-live="polite">点击色块查看完整统计。</div>
+<h3>当前选择的ID明细</h3><p id="table-count" class="muted"></p><div class="scroll"><table><thead><tr><th>模式</th><th>ID</th><th>组</th><th>完成重复／10</th><th>成功／有效尝试</th><th>主成功率</th><th>三次内成功／重复</th><th>异常／总尝试</th><th>原ERROR项</th></tr></thead><tbody id="id-table"></tbody></table></div>
+</section>
+<section class="panel" id="pending"><h2>后续测试结果预留</h2><div class="placeholder"><h3>误唤醒测试：未提供数据</h3><p>不计算误唤醒率；后续补充独立批次、组首广播范围外配置、逐终端误唤醒次数及有效分母。</p></div><br><div class="placeholder"><h3>组内全唤醒测试：未提供数据</h3><p>同配置组首项不能替代“网关固定组首、终端遍历组内32个ID”的专门测试。后续补充组别、模式、逐端覆盖和成功率。</p></div></section>
+<article id="narrative">__NARRATIVE__</article>
+<footer class="muted">完全离线报告，无远端脚本和字体依赖。可单独保存本HTML；图表及交互数据已内嵌。CSV和Markdown位于同目录。</footer></main>
+<script id="report-data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const D=JSON.parse(document.getElementById('report-data').textContent),$=id=>document.getElementById(id),num=x=>Number(x).toLocaleString('zh-CN'),pct=x=>x===null?'未测/无有效样本':(x*100).toFixed(2)+'%';
+const names={rate:'单次尝试成功率',eventual_rate:'三次内曾成功比例',first_rate:'首次尝试成功率',error_rate:'异常尝试比例'};
+$('cards').innerHTML=[['单次尝试成功率',pct(D.total.rate),`${num(D.total.success)} / ${num(D.total.valid)} 有效尝试`],['三次内曾成功比例',pct(D.total.eventual_rate),`${num(D.total.any_success)} / ${num(D.total.items)} 终端项`],['有效尝试比例',pct(D.total.valid_rate),`${num(D.total.valid)} / ${num(D.total.attempts)} 尝试`],['曾发生异常的终端项',pct(D.total.error_item_rate),`${num(D.total.error_items)} 项；与成功可同时存在`]].map(c=>`<div class="card">${c[0]}<b>${c[1]}</b><small>${c[2]}</small></div>`).join('');
+$('mode-summary').innerHTML=D.modes.map(m=>`<tr><td>模式${m.mode}${!m.items?'（未测）':''}</td><td>${num(m.success)} / ${num(m.valid)}</td><td>${pct(m.rate)}</td><td>${num(m.any_success)} / ${num(m.items)}</td><td>${pct(m.eventual_rate)}</td><td>${num(m.errors)}</td></tr>`).join('');
+D.ports.forEach(p=>{let o=document.createElement('option');o.value=p;o.textContent=p;$('port').append(o)});
+for(let g=0;g<8;g++){let o=document.createElement('option');o.value=g;o.textContent=`第${g+1}组：${g*32}～${g*32+31}`;$('group').append(o)}
+function color(x,reverse=false){if(x===null)return '#e5e7eb';let v=reverse?1-x:x,a=v<=.5?[217,95,75]:[244,208,111],b=v<=.5?[244,208,111]:[102,182,139],t=v<=.5?v*2:(v-.5)*2;return `rgb(${a.map((n,i)=>Math.round(n+(b[i]-n)*t)).join(',')})`}
+function description(c){return `${c.port} 模式${c.mode} ID${c.id}｜${names[$('metric').value]} ${pct(c[$('metric').value])}\n成功/有效=${c.success}/${c.valid}；异常/总尝试=${c.errors}/${c.attempts}\n三次内曾成功=${c.any_success}/${c.items}；完成重复=${c.items}/10；原ERROR=${c.original_error}`}
+function detail(c){$('detail').innerHTML=`<strong>${c.port} · 模式${c.mode} · ID ${c.id}（第${c.group}组）</strong><br>单次尝试成功率：<b>${pct(c.rate)}</b>，成功 ${c.success} / 有效 ${c.valid}；首次尝试 ${c.first_success}/${c.first_valid}（${pct(c.first_rate)}）。<br>三次内曾成功 ${c.any_success}/${c.items}（${pct(c.eventual_rate)}）；完整独立重复 ${c.items}/10；异常尝试 ${c.errors}/${c.attempts}，曾异常项 ${c.error_items}。<br>原工具标签：PASS ${c.original_pass} / WAKE_TIMEOUT ${c.original_timeout} / ERROR ${c.original_error}。${!c.items?'此配置未测，不能当作0%或失败。':c.items<10?'此配置仅部分完成。':''}`;}
+function render(){const port=$('port').value,mode=+$('mode').value,metric=$('metric').value,group=+$('group').value,filter=$('filter').value;const scope=D.cells.filter(c=>c.port===port&&(!mode||c.mode===mode));$('scope').textContent=`当前：${port} / ${mode?'模式'+mode:'全部模式'} / ${names[metric]}。有效样本多少会影响百分比解读；未测与异常单独显示。`;
+$('heatmaps').innerHTML='';for(const m of (mode?[mode]:[1,2,3])){const section=document.createElement('div');section.className='mode-grid';const heading=document.createElement('h3');heading.textContent=`模式 ${m}${m===3?' · 未测':m===2?' · 部分完成':''}`;section.append(heading);for(let g=0;g<8;g++){let row=document.createElement('div');row.className='heatrow';let label=document.createElement('span');label.className='label';label.textContent=`组${g+1}: ${g*32}～${g*32+31}`;row.append(label);for(let k=0;k<32;k++){let c=scope.find(c=>c.mode===m&&c.id===g*32+k),button=document.createElement('button');button.className='cell'+(!c.items?' no-data':c.items<10?' partial':'')+(group>=0&&group!==g?' dim':'');button.type='button';button.textContent=c.id;button.style.background=color(c[metric],metric==='error_rate');button.title=description(c);button.setAttribute('aria-label',description(c));button.onclick=()=>{document.querySelectorAll('.cell.selected').forEach(b=>b.classList.remove('selected'));button.classList.add('selected');detail(c)};row.append(button)}section.append(row)}$('heatmaps').append(section)}
+let rows=scope.filter(c=>(group<0||c.group===group+1)&&(filter==='all'||filter==='low'&&c.rate!==null&&c.rate<.9||filter==='errors'&&c.errors>0||filter==='partial'&&c.items<10));
+if(filter==='low')rows.sort((a,b)=>a.rate-b.rate||b.valid-a.valid);
+$('table-count').textContent=`共 ${rows.length} 个ID配置；每行一个设备/模式/ID格，独立重复不足10次和未测均明确显示。`;
+$('id-table').innerHTML=rows.map(c=>`<tr><td>${c.mode}</td><td>${c.id}</td><td>${c.group}</td><td>${c.items}/10</td><td>${c.success}/${c.valid}</td><td>${pct(c.rate)}</td><td>${c.any_success}/${c.items}</td><td>${c.errors}/${c.attempts}</td><td>${c.original_error}</td></tr>`).join('');detail(rows[0]||scope[0]);}
+['port','mode','metric','group','filter'].forEach(id=>$(id).addEventListener('change',render));render();
+</script></body></html>

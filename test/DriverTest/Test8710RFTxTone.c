@@ -1176,21 +1176,21 @@ int main(int argc, char* argv[])
     printf("HAL initialization completed (including RF)\n");
     printf("WAKEUP_SESSION_V2: driver timed, stop at next S0; p=cancel, u=send next ID\n");
     
-    /* 配置并发送单Tone信号 */
-    printf("配置单Tone信号...\n");
-    TxToneConfig txToneConfig = {
-        .freq = 335544,    /* Tone频点:  */
-        .gain = 0x40            /* Tone增益: 20 */
-    };
+    // /* 配置并发送单Tone信号 */
+    // printf("配置单Tone信号...\n");
+    // TxToneConfig txToneConfig = {
+    //     .freq = 335544,    /* Tone频点:  */
+    //     .gain = 0x40            /* Tone增益: 20 */
+    // };
     
-    ret = TK8710DebugCtrl(TK8710_DBG_TYPE_TX_TONE, TK8710_DBG_OPT_SET, 
-                         &txToneConfig, NULL);
-    if (ret == TK8710_OK) {
-        printf("单Tone信号配置成功: 频点=%uHz, 增益=%u\n", 
-               txToneConfig.freq, txToneConfig.gain);
-    } else {
-        printf("单Tone信号配置失败: 错误码=%d\n", ret);
-    }
+    // ret = TK8710DebugCtrl(TK8710_DBG_TYPE_TX_TONE, TK8710_DBG_OPT_SET, 
+    //                      &txToneConfig, NULL);
+    // if (ret == TK8710_OK) {
+    //     printf("单Tone信号配置成功: 频点=%uHz, 增益=%u\n", 
+    //            txToneConfig.freq, txToneConfig.gain);
+    // } else {
+    //     printf("单Tone信号配置失败: 错误码=%d\n", ret);
+    // }
     
     // /* 6. 配置时隙参数 - 使用 TK8710HalCfg */
     // slotCfg_t slotCfg;

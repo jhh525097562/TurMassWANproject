@@ -21,6 +21,22 @@ int TK8710PhyReset(uint8_t rstType)
     return TK8710Reset(rstType);
 }
 
+int TK8710PhySendWakeup(const wakeUpParam_t* params)
+{
+    if (params == NULL) return TK8710_ERR_PARAM;
+    return TK8710SendWakeup(params->wakeUpMode, params->wakeUpLen, params->wakeUpId);
+}
+
+int TK8710PhyGetWakeupStatus(TK8710WakeupStatus* status)
+{
+    return TK8710GetWakeupStatus(status);
+}
+
+int TK8710PhyCancelWakeup(void)
+{
+    return TK8710CancelWakeup();
+}
+
 int TK8710PhySendData(TK8710DownlinkType downlinkType, uint8_t index, const uint8_t* data,
     uint16_t dataLen, uint8_t txPower, uint8_t beamType)
 {

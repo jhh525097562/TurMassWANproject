@@ -17,7 +17,8 @@ typedef int (*RfCalStatsFn)(char* response, size_t responseSize, void* userData)
 typedef int (*RfCalLogFn)(char* response, size_t responseSize, void* userData);
 typedef int (*RfCalNextLogFn)(char* response, size_t responseSize, void* userData);
 typedef void (*RfCalLogSubscriptionFn)(int enabled, void* userData);
-typedef int (*RfCalWakeupFn)(uint32_t mode, uint32_t durationMs, void* userData);
+typedef int (*RfCalWakeupFn)(uint32_t mode, uint32_t durationMs, uint8_t wakeupId,
+                            void* userData);
 
 typedef struct {
     const char* bindIp;

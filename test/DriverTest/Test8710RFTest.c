@@ -295,14 +295,16 @@ static const char* GetTestSelectName(uint8_t testSelect)
 static void PrintUsage(const char* program)
 {
     printf("Usage: %s [rate_mode frequency tx_gain rx_gain test_select] "
-           "[--wakeup-mode MODE] [--wakeup-ms MS] [--tcp] [--bind IP] [--port PORT]\n", program);
+           "[--wakeup-mode MODE] [--wakeup-ms MS] [--wakeup-id ID] "
+           "[--tcp] [--bind IP] [--port PORT]\n", program);
     printf("  rate_mode:   5, 6, 7, 8, 9, 10, 11 or 18 (default: 6)\n");
     printf("  frequency:   RF frequency in Hz (default: 509100000)\n");
     printf("  tx_gain:     TX gain, decimal or hex (default: 42 / 0x2A)\n");
     printf("  rx_gain:     RX gain, decimal or hex (default: 126 / 0x7E)\n");
     printf("  test_select: 0=DC removal, 1=TX power, 2=RX sensitivity, 3=Wakeup signal\n");
     printf("  --wakeup-mode: 1~3 (default: 2, for test_select=3)\n");
-    printf("  --wakeup-ms:   0~16777215 ms (default: 5000, for test_select=3)\n");
+    printf("  --wakeup-ms:   1~16777215 ms (default: 5000, for test_select=3)\n");
+    printf("  --wakeup-id:   0~255 (default: 0, for test_select=3)\n");
     printf("  --tcp:       Run the Windows TCP server\n");
     printf("  --bind:      Listen IPv4 address (default: %s)\n", RF_CAL_DEFAULT_BIND_IP);
     printf("  --port:      Listen TCP port (default: %u)\n", RF_CAL_DEFAULT_PORT);
@@ -310,7 +312,8 @@ static void PrintUsage(const char* program)
     printf("  %s 6 509100000 0x2a 0x7e 0\n", program);
     printf("  %s 6 509100000 0x2a 0x7e 1 --tcp\n", program);
     printf("  %s 6 509100000 0x2a 0x7e 2 --tcp --port 12879\n", program);
-    printf("  %s 6 509100000 0x2a 0x7e 3 --wakeup-mode 2 --wakeup-ms 5000 --tcp\n", program);
+    printf("  %s 6 509100000 0x2a 0x7e 3 --wakeup-mode 2 --wakeup-ms 5000 --wakeup-id 32 --tcp\n",
+           program);
 }
 
 static void PrintStats(void)
@@ -349,7 +352,9 @@ static void OnDriverRxData(TK8710IrqResult* irqResult)
                         (int32_t)(freq26 - (1u << 26)) : (int32_t)freq26;
                     int16_t rssiValue = (int16_t)(rssi - 2048u) / 4;
                     uint8_t snrValue = snr / 4u;
-
+                    if (snrValue > 28) {
+                        snrValue = 28;
+                    }
                     g_hasLastSignal = 1;
                     g_lastValidUserIndex = userIndex;
                     g_lastRssi = rssiValue;
@@ -426,22 +431,17 @@ static int ConfigureTone(uint8_t testSelect)
     return ret;
 }
 
-static int RfTestSendWakeup(uint32_t mode, uint32_t durationMs, void* userData)
+static int RfTestSendWakeup(uint32_t mode, uint32_t durationMs, uint8_t wakeupId, void* userData)
 {
-    wakeUpParam_t params = {
-        .wakeUpMode = (wakeUpMode_e)mode,
-        .wakeUpId = 0,
-        .wakeUpLen = durationMs
-    };
     int ret;
 
     (void)userData;
-    ret = TK8710Ctrl(TK8710_CTRL_TYPE_SEND_WAKEUP, &params);
+    ret = TK8710SendWakeup((wakeUpMode_e)mode, durationMs, wakeupId);
     if (ret == TK8710_OK) {
-        RfTestEmitLog("Wakeup configured: mode=%u duration_ms=%u",
-                      (unsigned int)mode, (unsigned int)durationMs);
+        RfTestEmitLog("Wakeup started: mode=%u duration_ms=%u id=%u",
+                      (unsigned int)mode, (unsigned int)durationMs, (unsigned int)wakeupId);
     } else {
-        printf("Wakeup configuration failed: %d\n", ret);
+        printf("Wakeup start failed: %d\n", ret);
     }
     return ret;
 }
@@ -572,12 +572,14 @@ static int ParseCommandLine(int argc, char* argv[], int* rateMode, uint32_t* fre
                             uint32_t* txGain, uint32_t* rxGain,
                             uint32_t* testSelect, int* tcpMode,
                             const char** tcpBindIp, uint16_t* tcpPort,
-                            uint32_t* wakeupMode, uint32_t* wakeupMs)
+                            uint32_t* wakeupMode, uint32_t* wakeupMs, uint32_t* wakeupId)
 {
     uint32_t positionalValues[5] = {0};
     uint8_t positionalCount = 0;
 
     for (int argIndex = 1; argIndex < argc; argIndex++) {
+        const char* option = argv[argIndex];
+        uint32_t* wakeupValue = NULL;
         uint32_t parsedPort;
 
         if (strcmp(argv[argIndex], "--help") == 0 ||
@@ -589,12 +591,15 @@ static int ParseCommandLine(int argc, char* argv[], int* rateMode, uint32_t* fre
             *tcpMode = 1;
             continue;
         }
-        if (strcmp(argv[argIndex], "--wakeup-mode") == 0 ||
-            strcmp(argv[argIndex], "--wakeup-ms") == 0) {
-            const char* option = argv[argIndex];
-            uint32_t* value = strcmp(option, "--wakeup-mode") == 0 ? wakeupMode : wakeupMs;
-
-            if (++argIndex >= argc || ParseU32Argument(argv[argIndex], value) != 0) {
+        if (strcmp(option, "--wakeup-mode") == 0) {
+            wakeupValue = wakeupMode;
+        } else if (strcmp(option, "--wakeup-ms") == 0) {
+            wakeupValue = wakeupMs;
+        } else if (strcmp(option, "--wakeup-id") == 0) {
+            wakeupValue = wakeupId;
+        }
+        if (wakeupValue != NULL) {
+            if (++argIndex >= argc || ParseU32Argument(argv[argIndex], wakeupValue) != 0) {
                 printf("Error: invalid %s value\n", option);
                 return -1;
             }
@@ -651,7 +656,7 @@ static int ParseCommandLine(int argc, char* argv[], int* rateMode, uint32_t* fre
 
 static int ValidateParameters(int rateMode, uint32_t frequency, uint32_t txGain,
                               uint32_t rxGain, uint32_t testSelect,
-                              uint32_t wakeupMode, uint32_t wakeupMs)
+                              uint32_t wakeupMode, uint32_t wakeupMs, uint32_t wakeupId)
 {
     if (!IsSupportedRateMode(rateMode)) {
         printf("Error: invalid rate mode %d. Supported modes: 5,6,7,8,9,10,11,18\n",
@@ -670,8 +675,12 @@ static int ValidateParameters(int rateMode, uint32_t frequency, uint32_t txGain,
         printf("Error: test_select must be 0, 1, 2 or 3\n");
         return -1;
     }
-    if (wakeupMode < 1 || wakeupMode > 3 || wakeupMs > 0xFFFFFFu) {
-        printf("Error: wakeup mode must be 1~3 and duration must be 0~16777215 ms\n");
+    if (wakeupMode < 1 || wakeupMode > 3 || wakeupMs == 0 || wakeupMs > 0xFFFFFFu) {
+        printf("Error: wakeup mode must be 1~3 and duration must be 1~16777215 ms\n");
+        return -1;
+    }
+    if (wakeupId > UINT8_MAX) {
+        printf("Error: wakeup ID must be 0~255\n");
         return -1;
     }
     return 0;
@@ -705,10 +714,13 @@ static void RunConsoleLoop(void)
             {
                 char modeText[32];
                 char durationText[32];
+                char idText[32];
                 char extra[2];
                 char line[128];
+                int fields;
                 uint32_t mode;
                 uint32_t durationMs;
+                uint32_t wakeupId = 0;
 
                 if (g_testSelect != RF_TEST_SELECT_WAKEUP) {
                     printf("Wakeup requires test_select=3\n");
@@ -718,7 +730,7 @@ static void RunConsoleLoop(void)
                 /* Discard the newline left by getchar() before reading parameters. */
                 while ((input = getchar()) != '\n' && input != EOF) {}
 #endif
-                printf("Enter wakeup mode and duration_ms (e.g. 2 5000): ");
+                printf("Enter wakeup mode, duration_ms and optional ID (e.g. 2 5000 32): ");
                 do {
                     if (fgets(line, sizeof(line), stdin) == NULL) {
                         g_running = 0;
@@ -728,14 +740,17 @@ static void RunConsoleLoop(void)
                 if (!g_running) {
                     break;
                 }
-                if (sscanf(line, "%31s %31s %1s", modeText, durationText, extra) != 2 ||
+                fields = sscanf(line, "%31s %31s %31s %1s", modeText, durationText, idText, extra);
+                if ((fields != 2 && fields != 3) ||
                     ParseU32Argument(modeText, &mode) != 0 ||
                     ParseU32Argument(durationText, &durationMs) != 0 ||
-                    mode < 1 || mode > 3 || durationMs > 0xFFFFFFu) {
-                    printf("Invalid wakeup parameters: mode=1~3, duration=0~16777215 ms\n");
+                    mode < 1 || mode > 3 || durationMs == 0 || durationMs > 0xFFFFFFu ||
+                    (fields == 3 &&
+                     (ParseU32Argument(idText, &wakeupId) != 0 || wakeupId > UINT8_MAX))) {
+                    printf("Invalid wakeup parameters: mode=1~3, duration=1~16777215 ms, ID=0~255\n");
                     break;
                 }
-                if (RfTestSendWakeup(mode, durationMs, NULL) != TK8710_OK) {
+                if (RfTestSendWakeup(mode, durationMs, (uint8_t)wakeupId, NULL) != TK8710_OK) {
                     printf("Wakeup request failed\n");
                 }
                 break;
@@ -766,6 +781,7 @@ int main(int argc, char* argv[])
     uint32_t testSelect = RF_TEST_DEFAULT_SELECT;
     uint32_t wakeupMode = RF_TEST_DEFAULT_WAKEUP_MODE;
     uint32_t wakeupMs = RF_TEST_DEFAULT_WAKEUP_MS;
+    uint32_t wakeupId = 0;
     int tcpMode = 0;
     const char* tcpBindIp = RF_CAL_DEFAULT_BIND_IP;
     uint16_t tcpPort = RF_CAL_DEFAULT_PORT;
@@ -818,13 +834,13 @@ int main(int argc, char* argv[])
 
     ret = ParseCommandLine(argc, argv, &rateMode, &frequency, &txGain, &rxGain,
                            &testSelect, &tcpMode, &tcpBindIp, &tcpPort,
-                           &wakeupMode, &wakeupMs);
+                           &wakeupMode, &wakeupMs, &wakeupId);
     if (ret > 0) {
         return 0;
     }
     if (ret != 0 ||
         ValidateParameters(rateMode, frequency, txGain, rxGain, testSelect,
-                           wakeupMode, wakeupMs) != 0) {
+                           wakeupMode, wakeupMs, wakeupId) != 0) {
         return 1;
     }
 
@@ -870,7 +886,7 @@ int main(int argc, char* argv[])
     if (testSelect == RF_TEST_SELECT_RX_SENSITIVITY) {
         ret = ConfigureRxSensitivity(rateMode, frequency);
     } else if (testSelect == RF_TEST_SELECT_WAKEUP) {
-        ret = RfTestSendWakeup(wakeupMode, wakeupMs, NULL);
+        ret = RfTestSendWakeup(wakeupMode, wakeupMs, (uint8_t)wakeupId, NULL);
     } else {
         ret = ConfigureTone((uint8_t)testSelect);
     }
@@ -904,6 +920,14 @@ int main(int argc, char* argv[])
 #endif
     {
         RunConsoleLoop();
+    }
+
+    if (testSelect == RF_TEST_SELECT_WAKEUP) {
+        int stopRet = TK8710CancelWakeup();
+        if (stopRet != TK8710_OK) {
+            printf("Wakeup stop failed: %d\n", stopRet);
+            ret = stopRet;
+        }
     }
 
     printf("Final stats:\n");

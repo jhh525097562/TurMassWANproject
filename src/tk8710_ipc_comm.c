@@ -84,6 +84,53 @@ static uint8_t ConvertNsRateToTk8710Rate(uint8_t ns_rate) {
 // 配置处理回调函数类型
 typedef int (*ConfigHandler_t)(const NsConfigDown_t* config);
 static ConfigHandler_t g_config_handler = NULL;
+static void (*g_wakeup_request)(const WakeupRequest*);
+static void (*g_wakeup_tick)(void);
+static int g_wakeup_tx_active;
+static int g_wakeup_data_paused;
+static int g_force_config_refresh;
+static uint64_t g_config_refresh_after_ns;
+static pthread_mutex_t g_tx_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int SendToNs(IpcCommContext* ctx, const void* data, uint32_t len, uint32_t flags)
+{
+    pthread_mutex_lock(&g_tx_lock);
+    int ret = ipc_smp_send(ctx->ch_gw_to_ns, IPC_MSG_TYPE_SPI_TO_MQTT, data, len, flags);
+    if (ret == IPC_SMP_OK) ipc_smp_periodic_check(ctx->ch_gw_to_ns);
+    pthread_mutex_unlock(&g_tx_lock);
+    return ret;
+}
+
+void IpcCommSetWakeupHandlers(void (*request)(const WakeupRequest*), void (*tick)(void))
+{
+    g_wakeup_request = request;
+    g_wakeup_tick = tick;
+}
+
+void IpcCommSetWakeupTxActive(int active)
+{
+    g_wakeup_tx_active = active;
+}
+
+void IpcCommSetWakeupDataPaused(int paused)
+{
+    g_wakeup_data_paused = paused;
+}
+
+void IpcCommExpectConfigRefresh(void)
+{
+    struct timespec now;
+    g_config_refresh_after_ns = 0;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+        g_config_refresh_after_ns = (uint64_t)now.tv_sec * 1000000000ull + now.tv_nsec;
+    }
+    g_force_config_refresh = 1;
+}
+
+int IpcCommSendWakeupReply(IpcCommContext* ctx, const WakeupReply* reply)
+{
+    return SendToNs(ctx, reply, sizeof(*reply), IPC_SMP_FLAG_HIGH_PRIO);
+}
 
 // 设置配置处理回调函数
 void IpcCommSetConfigHandler(ConfigHandler_t handler) {
@@ -112,7 +159,7 @@ int IpcCommGetReceivedConfig(NsConfigDown_t* config) {
 }
 
 // 发送配置请求
-int IpcCommSendConfigRequest(IpcCommContext *ctx) {
+static int SendConfigRequest(IpcCommContext *ctx, int req_data_type) {
     if (!ctx || !ctx->ch_gw_to_ns) {
         printf("❌ IPC通道未初始化\n");
         return -1;
@@ -120,19 +167,28 @@ int IpcCommSendConfigRequest(IpcCommContext *ctx) {
     
     ConfigReq_t config_req = {
         .msg_type = MSG_TYPE_CONFIG_FEQ,
-        .req_data_type = 1  // 1表示请求配置
+        .req_data_type = req_data_type
     };
     
-    int rc = ipc_smp_send(ctx->ch_gw_to_ns, IPC_MSG_TYPE_SPI_TO_MQTT, 
-                          &config_req, sizeof(config_req), 0);
+    int rc = SendToNs(ctx, &config_req, sizeof(config_req), IPC_SMP_FLAG_HIGH_PRIO);
     if (rc == IPC_SMP_OK) {
         printf("📤 已发送配置请求消息\n");
-        ipc_smp_periodic_check(ctx->ch_gw_to_ns);
         return 0;
     } else {
         printf("❌ 发送配置请求失败: %d\n", rc);
         return -1;
     }
+}
+
+int IpcCommSendConfigRequest(IpcCommContext *ctx)
+{
+    return SendConfigRequest(ctx, 1);
+}
+
+int IpcCommSendConfigRefresh(IpcCommContext *ctx)
+{
+    /* The gateway owns retries for a refresh, including bridge restarts. */
+    return SendConfigRequest(ctx, 2);
 }
 
 static int _is_ns_data_payload_valid(const void* payload, uint32_t payload_len)
@@ -228,6 +284,21 @@ static int IpcOpenAttachOrCreate(const ipc_smp_cfg_t *base_cfg, ipc_smp_handle_t
 }
 
 // 处理从NS接收的消息
+static int ValidRefreshConfig(const NsConfigDown_t* config)
+{
+    if ((config->gps_enable != 0 && config->gps_enable != 1) ||
+        config->freq == 0 || config->tdd_num < 1 || config->tdd_num > UINT8_MAX ||
+        config->rate_num < 1 || config->rate_num > 4) return 0;
+    for (int i = 0; i < config->rate_num; ++i) {
+        if (config->rate_cfgs[i].rate < 0 || config->rate_cfgs[i].rate > 7 ||
+            config->rate_cfgs[i].uplink_pkt < 0 || config->rate_cfgs[i].uplink_pkt > 16 ||
+            config->rate_cfgs[i].downlink_pkt < 0 || config->rate_cfgs[i].downlink_pkt > 16) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void ProcessIncomingMessages(IpcCommContext *ctx) {
     ipc_smp_msg_t msg;
     int rc;
@@ -251,6 +322,7 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
         
         if (msg.payload == NULL || msg.len < sizeof(MacMsgType_e)) {
             fprintf(stderr, "IPC消息载荷过短: len=%u\n", msg.len);
+            ipc_smp_ack(ctx->ch_ns_to_gw, msg.seq);
             continue;
         }
 
@@ -274,13 +346,27 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
         }
 
         // 处理不同类型的消息
-        switch (*msg_type_ptr) {
+        switch ((uint32_t)*msg_type_ptr) {
+            case IPC_WAKEUP_REQUEST: {
+                WakeupRequest request;
+                if (msg.len == sizeof(request) && g_wakeup_request != NULL) {
+                    memcpy(&request, msg.payload, sizeof(request));
+                    g_wakeup_request(&request);
+                }
+                break;
+            }
             case MSG_TYPE_NS_CONFIG_DOWN: {
+                if (g_wakeup_tx_active) break;
                 // NS配置下行消息 - 用于TK8710HalInit配置
                 if (msg.len == sizeof(NsConfigDown_t)) {
                     NsConfigDown_t effective_config = {0};
                     memcpy(&effective_config, msg.payload, msg.len);
                     const NsConfigDown_t *config = &effective_config;
+                    if (g_force_config_refresh && msg.ts_ns < g_config_refresh_after_ns) break;
+                    if (g_force_config_refresh && !ValidRefreshConfig(config)) {
+                        fprintf(stderr, "Invalid NS configuration during wakeup recovery\n");
+                        break;
+                    }
                     
                     // 判断是否为首次配置或配置更新
                     int is_first_config = 0;
@@ -288,7 +374,7 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
                     
                     printf("🔍 配置状态检查: g_config_received=%d\n", g_config_received);
                     
-                    if (!g_config_received) {
+                    if (!g_config_received || g_force_config_refresh) {
                         // 首次配置
                         is_first_config = 1;
                         printf("📥 首次接收NS配置\n");
@@ -312,6 +398,7 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
                         if (g_received_config.freq != config->freq ||
                             g_received_config.gps_enable != config->gps_enable ||
                             g_received_config.tdd_num != config->tdd_num ||
+                            g_received_config.slot_cfg != config->slot_cfg ||
                             g_received_config.nwk_num != config->nwk_num ||
                             rate_cfgs_changed) {
                             is_config_update = 1;
@@ -324,6 +411,7 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
                     // 保存配置并设置标志
                     memcpy(&g_received_config, config, sizeof(NsConfigDown_t));
                     g_config_received = 1;
+                    g_force_config_refresh = 0;
                     
                     // 配置处理：首次配置直接执行，后续配置只有更新时才执行
                     if (g_config_handler) {
@@ -357,6 +445,7 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
                 break;
             }
             case MSG_TYPE_NS_DATA_DOWN: {
+                if (g_wakeup_data_paused) break;
                 // NS数据下行消息 - 调用TK8710HalSendData发送
                 if (_is_ns_data_payload_valid(msg.payload, msg.len)) {
                     const NsDataDown_t *ns_data = (const NsDataDown_t *)msg.payload;
@@ -396,6 +485,7 @@ static void ProcessIncomingMessages(IpcCommContext *ctx) {
         msg_count++;
         // 确认消息处理完成
         ipc_smp_ack(ctx->ch_ns_to_gw, msg.seq);
+        if (g_wakeup_tick != NULL && msg_count % 32 == 0) g_wakeup_tick();
     }
     if (printed_any_log) {
         printf("[%ld.%03ld] 处理了 %d 条消息\n", ts.tv_sec, ts.tv_nsec/1000000, msg_count);
@@ -440,8 +530,12 @@ static void* IpcCommThread(void* arg) {
             }
         }
 
+        if (g_wakeup_tick != NULL) g_wakeup_tick();
+
         // 定期检查发送通道（必要时刷新）
+        pthread_mutex_lock(&g_tx_lock);
         ipc_smp_periodic_check(ctx->ch_gw_to_ns);
+        pthread_mutex_unlock(&g_tx_lock);
     }
 
     close(epfd);
@@ -603,14 +697,8 @@ int IpcSendUplinkData(IpcCommContext *ctx, const TRM_RxDataList* rxDataList) {
                    (batch_data.total_count * sizeof(GwDataUp_t));
     
     // 一次性发送批量数据
-    int rc = ipc_smp_send(ctx->ch_gw_to_ns, IPC_MSG_TYPE_SPI_TO_MQTT, &batch_data, len, 0);
+    int rc = SendToNs(ctx, &batch_data, len, 0);
     if (rc == IPC_SMP_OK) {
-        ipc_smp_periodic_check(ctx->ch_gw_to_ns);
-        
-        ipc_smp_msg_hdr_t hdr;
-        if (ipc_smp_get_last_hdr(ctx->ch_gw_to_ns, &hdr) == IPC_SMP_OK) {
-            // PrintMessageDetail("TX: 网关->NS (批量)", &hdr, &batch_data, len);
-        }
         printf("✅ 批量发送 %d 个用户上行数据成功\n", batch_data.total_count);
         int print_count = (batch_data.total_count < IPC_USER_DETAIL_PRINT_LIMIT) ?
                           batch_data.total_count : IPC_USER_DETAIL_PRINT_LIMIT;

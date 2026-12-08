@@ -4,6 +4,14 @@
  * @note 基于RK3506开发板的Linux环境，使用spidev和libgpiod接口
  */
 
+/* Match the RK3506 libgpiod timespec ABI in both GPIO event calls. */
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
+#ifndef _TIME_BITS
+#define _TIME_BITS 64
+#endif
+
 #include "tk8710_hal.h"
 #include "tk8710_time_utils.h"
 #include "../inc/driver/tk8710_regs.h"
@@ -117,7 +125,7 @@ static void* IrqThreadFunc(void* arg)
         
         if (ret < 0) {
             /* 错误 */
-            printf("gpiod_line_event_wait");
+            perror("gpiod_line_event_wait");
             break;
         } else if (ret == 0) {
             /* Wakeup waits for a real S0 event. Do not clear its pending IRQ
@@ -137,7 +145,7 @@ static void* IrqThreadFunc(void* arg)
         /* 读取事件 */
         ret = gpiod_line_event_read(g_irqLine, &event);
         if (ret < 0) {
-            printf("gpiod_line_event_read");
+            perror("gpiod_line_event_read");
             continue;
         }
         
@@ -339,6 +347,14 @@ int TK8710GpioInit(int pin, TK8710GpioEdge edge, TK8710GpioIrqCallback cb, void*
 {
     int ret;
     int lineOffset = (pin > 0) ? pin : TK8710_IRQ_LINE_OFFSET;
+
+    /* Init may run again in the same process after an RF mode change. */
+    if (g_irqLine != NULL) {
+        ret = TK8710GpioIrqEnable(0, 0);
+        if (ret != 0) return ret;
+        gpiod_line_release(g_irqLine);
+        g_irqLine = NULL;
+    }
     
     /* 保存回调 */
     g_halIrqCallback = cb;
@@ -378,6 +394,7 @@ int TK8710GpioInit(int pin, TK8710GpioEdge edge, TK8710GpioIrqCallback cb, void*
     
     if (ret < 0) {
         perror("Failed to request GPIO events");
+        g_irqLine = NULL;
         return -1;
     }
     
@@ -393,8 +410,9 @@ int TK8710GpioIrqEnable(uint8_t gpioPin, uint8_t enable)
     (void)gpioPin;
     
     if (enable) {
+        if (g_irqLine == NULL) return -1;
         /* 启动中断监听线程 */
-        if (!g_irqThreadRunning && g_irqLine != NULL) {
+        if (!g_irqThreadRunning) {
             g_irqThreadRunning = 1;
             if (pthread_create(&g_irqThread, NULL, IrqThreadFunc, NULL) != 0) {
                 perror("Failed to create IRQ thread");

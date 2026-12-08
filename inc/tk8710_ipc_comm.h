@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include "ipc_smp.h"
 #include "mac_msg_parser.h"
+#include "tk8710_wakeup_ipc.h"
 #include "trm/trm_api.h"
 
 #ifdef __cplusplus
@@ -38,10 +39,17 @@ int IpcSendUplinkData(IpcCommContext *ctx, const TRM_RxDataList* rxDataList);
 
 // 配置相关接口函数
 void IpcCommSetConfigHandler(ConfigHandler_t handler);
+/* Wakeup callbacks and gates are owned by the IPC receiver thread. */
+void IpcCommSetWakeupHandlers(void (*request)(const WakeupRequest*), void (*tick)(void));
+void IpcCommSetWakeupTxActive(int active);
+void IpcCommSetWakeupDataPaused(int paused);
+void IpcCommExpectConfigRefresh(void);
+int IpcCommSendWakeupReply(IpcCommContext* ctx, const WakeupReply* reply);
 int IpcCommIsConfigReceived(void);
 void IpcCommClearConfigReceived(void);
 int IpcCommGetReceivedConfig(NsConfigDown_t* config);
 int IpcCommSendConfigRequest(IpcCommContext *ctx);
+int IpcCommSendConfigRefresh(IpcCommContext *ctx);
 
 // 扫频相关接口函数
 void IpcCommSetSweepFreqHandler(SweepFreqHandler_t handler);

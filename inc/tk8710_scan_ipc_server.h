@@ -9,6 +9,7 @@ extern "C" {
 int TK8710ScanIpcServerStart(void);
 void TK8710ScanSetHandlers(int (*start)(uint32_t, uint32_t, int), int (*restore)(void));
 void TK8710ScanConfigLock(void);
+int TK8710ScanConfigTryLock(void);
 void TK8710ScanConfigUnlock(void);
 int TK8710ScanTaskIsActive(void);
 int TK8710ScanSubmit(uint32_t start, uint32_t end, int mode);

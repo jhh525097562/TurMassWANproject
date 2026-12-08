@@ -130,6 +130,37 @@ static volatile uint32_t g_acmS0FirstExpectedPeriodUs = 0;
 static volatile uint32_t g_acmS0CountBefore = 0;
 static volatile uint64_t g_acmFastStartEndUs = 0;
 static uint64_t g_acmPeriodicLastRequestUs = 0;
+#ifdef TK8710_FACTORY_ACM
+static uint32_t g_factoryAcmIntervalMs;
+static int g_factoryAcmResult;
+static int g_factoryAcmReady;
+static int g_factoryAcmInFlight;
+
+void TRM_FactoryAcmSetInterval(uint32_t interval_ms)
+{
+    __atomic_store_n(&g_factoryAcmIntervalMs, interval_ms, __ATOMIC_RELEASE);
+}
+
+int TRM_FactoryAcmTakeResult(int* result)
+{
+    if (!__atomic_load_n(&g_factoryAcmReady, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    *result = g_factoryAcmResult;
+    __atomic_store_n(&g_factoryAcmReady, 0, __ATOMIC_RELEASE);
+    return 1;
+}
+
+static void FactoryAcmComplete(int result)
+{
+    if (g_factoryAcmInFlight) {
+        g_factoryAcmInFlight = 0;
+        g_factoryAcmResult = result;
+        g_acmPeriodicLastRequestUs = TK8710GetMonotonicTimeUs();
+        __atomic_store_n(&g_factoryAcmReady, 1, __ATOMIC_RELEASE);
+    }
+}
+#endif
 static volatile uint32_t g_acmConsecutiveFailureCount = 0;
 static volatile uint8_t g_acmShutdownRequested = 0;
 
@@ -516,7 +547,7 @@ static void TRM_UpdateSweepFrequencyAfterCapture(void)
         g_sweepCaptureWaitCount = 0;
         g_sweepCaptureDone = 0;
         TRM_LOG_INFO("TRM: Frequency sweep completed");
-#ifdef PLATFORM_RK3506
+#if defined(PLATFORM_RK3506) && !defined(TK8710_FACTORY_ACM) && !defined(TK8710_FACTORY_DESENSE)
         TK8710ScanIpcNotifySweepDone();
         if (TK8710ScanTaskIsActive()) return;
         IpcCommClearConfigReceived();
@@ -615,9 +646,11 @@ static void TRM_OnDriverSlotRxAdapter(TK8710IrqResult* irqResult)
     /* 调试：记录中断类型 */
     TRM_LOG_DEBUG("TRM: Received RX interrupt type=%d", irqResult->irq_type);
 
+#ifndef TK8710_FACTORY_DESENSE
     if (g_sweepState.sweep_active) {
         TRM_ProcessSweepCaptureInRx();
     }
+#endif
 
     TRM_SatelliteProcessIrq(irqResult);
     if (irqResult->irq_type == TK8710_IRQ_RX_BCN) {
@@ -692,11 +725,16 @@ static void TRM_OnDriverSlotEndAdapter(TK8710IrqResult* irqResult)
                 }
 
                 if (g_sweepCapturePending) {
+#ifdef TK8710_FACTORY_DESENSE
+                    /* The receive slot captures noise even if no packet was decoded. */
+                    TRM_ProcessSweepCaptureInRx();
+#else
                     TRM_LOG_DEBUG("TRM: Sweep capture pending, wait RX capture complete");
+#endif
                 } else if ((g_trmCurrentFrame % 4) != 0) {
                     TRM_LOG_DEBUG("TRM: Skip sweep processing at frame %u", g_trmCurrentFrame);
                 } else {
-#ifdef PLATFORM_RK3506
+#if defined(PLATFORM_RK3506) && !defined(TK8710_FACTORY_DESENSE)
                     TK8710ScanIpcNotifySweepRunning();
 #endif
                     TRM_LOG_DEBUG("TRM: Configure sweep capture at frequency %u", g_sweepState.current_freq);
@@ -785,9 +823,18 @@ static void TRM_OnDriverSlotRx(TK8710IrqResult* irqResult)
 
 static void TRM_TryRequestPeriodicAcmCalibration(void)
 {
-#if TRM_ACM_PERIODIC_INTERVAL_MINUTES > 0
+#if defined(TK8710_FACTORY_ACM) || TRM_ACM_PERIODIC_INTERVAL_MINUTES > 0
+#ifdef TK8710_FACTORY_ACM
+    const uint64_t intervalUs =
+        (uint64_t)__atomic_load_n(&g_factoryAcmIntervalMs, __ATOMIC_ACQUIRE) * 1000;
+    if (!intervalUs || g_factoryAcmInFlight ||
+        __atomic_load_n(&g_factoryAcmReady, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+#else
     const uint64_t intervalUs =
         (uint64_t)TRM_ACM_PERIODIC_INTERVAL_MINUTES * 60ULL * 1000000ULL;
+#endif
     uint64_t nowUs = TK8710GetMonotonicTimeUs();
 
     if (g_acmShutdownRequested) {
@@ -813,12 +860,17 @@ static void TRM_TryRequestPeriodicAcmCalibration(void)
     int ret = TRM_RequestAcmCalibration(&acmRequest);
 
     if (ret == TRM_OK) {
+#ifdef TK8710_FACTORY_ACM
+        g_factoryAcmInFlight = 1;
+        g_acmPeriodicLastRequestUs = nowUs;
+#else
         uint64_t elapsedUs = nowUs - g_acmPeriodicLastRequestUs;
         g_acmPeriodicLastRequestUs = nowUs;
         TRM_LOG_INFO("TRM: Periodic ACM calibration requested, interval=%u minutes, "
                      "monotonic_us=%llu elapsed_us=%llu",
                      TRM_ACM_PERIODIC_INTERVAL_MINUTES,
                      (unsigned long long)nowUs, (unsigned long long)elapsedUs);
+#endif
     } else {
         TRM_LOG_WARN("TRM: Periodic ACM calibration request failed: ret=%d", ret);
     }
@@ -889,6 +941,10 @@ static void TRM_OnDriverSlotEnd(uint8_t slotType, uint8_t slotIndex, uint32_t fr
 
 static void TRM_OnDriverTxSlot(uint8_t slotIndex, uint8_t maxUserCount, TK8710IrqResult* irqResult)
 {
+#ifdef TK8710_FACTORY_ACM
+    /* Factory ACM only uses the local timing and calibration windows. */
+    return;
+#endif
     TRM_LOG_DEBUG("TRM: TxSlot: slot=%d, maxUsers=%d\n", slotIndex, maxUserCount);
 
     /* Noise acquisition has no business broadcast/queue configuration. */
@@ -1582,6 +1638,11 @@ static int TRM_TryRunAcmCalibrationAtS2(TK8710IrqResult* irqResult)
         g_acmCalibState.pending = 1;
     }
     g_acmCalibState.running = 0;
+#ifdef TK8710_FACTORY_ACM
+    if (!retryNextSuperFrame) {
+        FactoryAcmComplete(calibRet);
+    }
+#endif
 
     return TRM_OK;
 }

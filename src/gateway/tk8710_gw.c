@@ -996,7 +996,12 @@ static int ReadConsoleCommandWithIrqWatchdog(char* input, uint8_t watchdog_enabl
         return -1;
     }
 
-    if (watchdog_enabled) {
+    if (!TK8710ScanConfigTryLock()) {
+        initialized = 0;
+        return 0;
+    }
+    if (!g_ns_config_started) initialized = 0;
+    if (watchdog_enabled && initialized) {
         current_md_data_irq_count = GetDriverWatchdogIrqCount(TK8710_IRQ_MD_DATA);
         current_s3_irq_count = GetDriverWatchdogIrqCount(TK8710_IRQ_S3);
         now_sec = (uint64_t)time(NULL);
@@ -1011,6 +1016,7 @@ static int ReadConsoleCommandWithIrqWatchdog(char* input, uint8_t watchdog_enabl
                 current_md_data_irq_count,
                 (unsigned long long)(now_sec - last_md_data_change_sec), DRIVER_IRQ_STALL_TIMEOUT_SEC);
             GwStatusSet(GW_STATUS_FAULT, "md_data_irq_stalled", -1);
+            TK8710ScanConfigUnlock();
             return -1;
         }
 
@@ -1024,9 +1030,11 @@ static int ReadConsoleCommandWithIrqWatchdog(char* input, uint8_t watchdog_enabl
                 current_s3_irq_count,
                 (unsigned long long)(now_sec - last_s3_change_sec), DRIVER_IRQ_STALL_TIMEOUT_SEC);
             GwStatusSet(GW_STATUS_FAULT, "s3_irq_stalled", -1);
+            TK8710ScanConfigUnlock();
             return -1;
         }
     }
+    TK8710ScanConfigUnlock();
 
     if (select_ret == 0 || !console_input_enabled) {
         return 0;
@@ -1324,15 +1332,8 @@ static int RandomizeBcnRotation(slotCfg_t* slot_config)
     return 0;
 }
 
-static int ApplyNsConfig(const NsConfigDown_t* config) {
-    uint8_t network_id;
-    uint8_t use_external_sync = 0;
-    int slot_calc_ok;
-    uint32_t pps_period_s = 0;
-
-    if (!config) {
-        return -1;
-    }
+static int ConfigureNsGps(const NsConfigDown_t* config)
+{
     if (config->gps_enable != 0 && config->gps_enable != 1) {
         GwStatusSet(GW_STATUS_FAULT, "invalid_gps_policy", -1);
         return -1;
@@ -1387,10 +1388,35 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
         }
         printf("NS gps_enable=0: GPS disabled, local synchronization required\n");
     }
+    return 0;
+}
+
+static int g_wakeup_radio_used;
+
+/* Recovery after an unconfirmed stop must reach Init's hardware reset, even
+ * when the Driver refuses the normal reset commands while it owns the radio. */
+static int ApplyRadioConfig(const NsConfigDown_t* config,
+                            const WakeupRequest* wakeup, int reset_only)
+{
+    uint8_t network_id;
+    uint8_t use_external_sync = 0;
+    int slot_calc_ok;
+    uint32_t pps_period_s = 0;
+    uint32_t freq;
+
+    if (config == NULL) return -1;
+    freq = wakeup != NULL ? wakeup->freq_hz : config->freq;
+    g_ns_config_started = 0;
+    if (wakeup != NULL || reset_only) {
+        TrmPpsMonitorStop();
+        GwGpsClose(&g_gps_manager);
+        GwGpsUseLocalWithoutRecovery(&g_gps_manager);
+    } else if (ConfigureNsGps(config) != 0) {
+        return -1;
+    }
 
     GwStatusSet(GW_STATUS_CONFIGURING, "hal_initialization", 0);
 
-    g_ns_config_started = 0;
     network_id = ConvertNsNetworkIdToBcnBits(config->nwk_num);
     
     printf("开始处理NS配置 (HAL已初始化=%d)...\n", g_hal_initialized);
@@ -1410,6 +1436,9 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
         // }
         int ret;
         int trmRet;
+        if (wakeup != NULL && TK8710GpioIrqEnable(0, 0) != TK8710_OK) {
+            return TK8710_HAL_ERROR_RESET;
+        }
         
         // 1. 清理TRM系统资源
         trmRet = TRM_Deinit();
@@ -1420,13 +1449,13 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
         g_hal_initialized = 0;
 
         // 2. 复位TK8710芯片（复位状态机+寄存器）
-        ret = TK8710Reset(TK8710_RST_STATE_MACHINE);
+        ret = g_wakeup_radio_used ? TK8710_OK : TK8710Reset(TK8710_RST_STATE_MACHINE);
         if (ret != TK8710_OK) {
             printf("TK8710 state-machine reset failed before reconfiguration: %d\n", ret);
             return TK8710_HAL_ERROR_RESET;
         }
 
-        ret = TK8710Reset(TK8710_RST_ALL);
+        ret = g_wakeup_radio_used ? TK8710_OK : TK8710Reset(TK8710_RST_ALL);
         if (ret != TK8710_OK) {
             printf("TK8710 full reset failed before reconfiguration: %d\n", ret);
             return TK8710_HAL_ERROR_RESET;
@@ -1456,7 +1485,7 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
         //     {0x0500, 0x0300}, {0xfe50, 0x0200}, {0x0190, 0x0550}, {0x03c0, 0x0400}
         // }
     };
-    rfConfig.Freq = config->freq;
+    rfConfig.Freq = freq;
     rfConfig.txgain = g_rf_tx_gain;
     /* 2. 准备芯片配置 (与原 init_tk8710_chip 配置一致) */
     ChipConfig chipConfig = {
@@ -1508,10 +1537,14 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
     ApplyRuntimeLogLevels();
     if (halRet != TK8710_HAL_OK) {
         printf("HAL initialization failed: %d\n", halRet);
-        GwStatusSet(GW_STATUS_FAULT, "hal_init_failed", halRet);
+        if (wakeup == NULL && !reset_only) {
+            GwStatusSet(GW_STATUS_FAULT, "hal_init_failed", halRet);
+        }
         return -1;
     }
     g_hal_initialized = 1;
+    g_wakeup_radio_used = 0;
+    if (reset_only) return 0;
 
     printf("HAL initialization completed (including RF)\n");
 
@@ -1609,7 +1642,8 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
     }
     printf("GPS/PPS mode before NS synchronization setup: %s\n",
            GwGpsModeName(g_gps_manager.mode));
-    if (config->gps_enable && slot_calc_ok && GwGpsCanConfigurePeriod(&g_gps_manager)) {
+    if (wakeup == NULL && config->gps_enable && slot_calc_ok &&
+        GwGpsCanConfigurePeriod(&g_gps_manager)) {
         printf("Configuring GPS/PPS period from slot calculator: %u s\n", pps_period_s);
         GwStatusSet(GW_STATUS_WAIT_PPS, "pps_period_alignment", 0);
         if (GwGpsConfigurePeriod(&g_gps_manager, pps_period_s) == 0) {
@@ -1622,7 +1656,7 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
             GwStatusSet(GW_STATUS_FAULT, "pps_alignment_failed", -1);
             return -1;
         }
-    } else if (config->gps_enable) {
+    } else if (wakeup == NULL && config->gps_enable) {
         fprintf(stderr, "FATAL: mandatory GPS/PPS period unavailable\n");
         GwStatusSet(GW_STATUS_FAULT, "pps_period_invalid", -1);
         return -1;
@@ -1636,17 +1670,17 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
     // 配置时隙长度和频点
     for (int i = 0; i < config->rate_num && i < MAX_RATE_CFGS; i++) {
         slotCfg.s0Cfg[i].byteLen = 0;
-        slotCfg.s0Cfg[i].centerFreq = config->freq;
+        slotCfg.s0Cfg[i].centerFreq = freq;
         
         // 根据模式确定包块长度：模式18使用40，其他模式使用26
         int blockSize = (slotCfg.rateModes[i] == 18) ? 40 : 26;
         
         slotCfg.s1Cfg[i].byteLen = blockSize * 2;
-        slotCfg.s1Cfg[i].centerFreq = config->freq;
+        slotCfg.s1Cfg[i].centerFreq = freq;
         slotCfg.s2Cfg[i].byteLen = config->rate_cfgs[i].uplink_pkt * blockSize;
-        slotCfg.s2Cfg[i].centerFreq = config->freq;
+        slotCfg.s2Cfg[i].centerFreq = freq;
         slotCfg.s3Cfg[i].byteLen = config->rate_cfgs[i].downlink_pkt * blockSize;
-        slotCfg.s3Cfg[i].centerFreq = config->freq;
+        slotCfg.s3Cfg[i].centerFreq = freq;
     }
     
     // 调用 TK8710HalCfg 配置时隙
@@ -1692,6 +1726,16 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
     } else {
         TrmPpsMonitorStop();
     }
+    if (wakeup != NULL) {
+        wakeUpParam_t params = {
+            .wakeUpMode = (wakeUpMode_e)wakeup->mode,
+            .wakeUpId = (uint8_t)wakeup->wakeup_id,
+            .wakeUpLen = wakeup->duration_ms
+        };
+        g_wakeup_radio_used = 1;
+        return TK8710HalSendWakeup(&params);
+    }
+
     /* 12. 调用 TK8710HalStart 启动工作 */
     TK8710HalError halRet_start = TK8710HalStart();
     if (halRet_start != TK8710_HAL_OK) {
@@ -1716,17 +1760,113 @@ static int ApplyNsConfig(const NsConfigDown_t* config) {
     return 0;
 }
 
+static int ApplyNsConfig(const NsConfigDown_t* config)
+{
+    return ApplyRadioConfig(config, NULL, 0);
+}
+
 /* IPC接收线程通过此包装函数把配置结果同步给main。 */
 static NsConfigDown_t g_applied_ns_config;
 static int g_applied_ns_valid;
-static int HandleNsConfig(const NsConfigDown_t* config)
+
+#define WAKEUP_HISTORY_SIZE 32u
+#define WAKEUP_STOP_GRACE_US 5000000ull
+#define WAKEUP_CONFIG_WAIT_US 30000000ull
+#define WAKEUP_CONFIG_RETRY_US 10000000ull
+
+typedef struct {
+    WakeupRequest request;
+    WakeupReply reply;
+    uint8_t pending_reply;
+} GwWakeupTask;
+
+/* The IPC thread owns the task history. The configuration lock also protects
+ * the active task pointer against the scan worker. */
+static GwWakeupTask g_wakeup_history[WAKEUP_HISTORY_SIZE];
+static unsigned int g_wakeup_next;
+static GwWakeupTask* g_wakeup_task;
+static WakeupError g_wakeup_error;
+static uint64_t g_wakeup_deadline_us;
+static uint64_t g_wakeup_next_get_us;
+static uint8_t g_wakeup_refresh_pending;
+static uint8_t g_wakeup_allowed;
+
+static WakeupReply MakeWakeupReply(const char* id, WakeupReplyState state, WakeupError error)
+{
+    WakeupReply reply = { .msg_type = IPC_WAKEUP_REPLY, .state = state, .error = error };
+    if (WakeupRequestIdValid(id)) {
+        memcpy(reply.request_id, id, strlen(id) + 1);
+    }
+    return reply;
+}
+
+static void SendWakeupTaskReply(GwWakeupTask* task)
+{
+    task->pending_reply = IpcCommSendWakeupReply(&g_ipc_ctx, &task->reply) != IPC_SMP_OK;
+}
+
+static void FinishWakeup(WakeupError error, WakeupRecovery recovery)
+{
+    g_wakeup_task->reply = MakeWakeupReply(g_wakeup_task->request.request_id,
+        error == WAKEUP_ERROR_NONE ? WAKEUP_COMPLETED : WAKEUP_FAILED, error);
+    g_wakeup_task->reply.recovery = recovery;
+    SendWakeupTaskReply(g_wakeup_task);
+    g_wakeup_task = NULL;
+}
+
+#define WEB_APPLIED_PATH "/run/rf-debug/applied.json"
+
+static void PublishWebAppliedConfig(const NsConfigDown_t *cfg, const char *source)
+{
+    char tmp[] = "/run/rf-debug/applied.XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) return;
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(tmp);
+        return;
+    }
+    fprintf(f, "{\"pid\":%ld,\"timestamp\":%lld,\"source\":\"%s\",\"freq\":%u,"
+        "\"nwk_num\":%d,\"tdd_num\":%d,\"slot_cfg\":%d,\"gps_enable\":%d,\"rate_num\":%d,\"rate_cfgs\":[",
+        (long)getpid(), (long long)time(NULL), source, cfg->freq, cfg->nwk_num,
+        cfg->tdd_num, cfg->slot_cfg, cfg->gps_enable, cfg->rate_num);
+    for (int i = 0; i < cfg->rate_num && i < MAX_RATE_CFGS; ++i)
+        fprintf(f, "%s{\"rate\":%d,\"uplink_pkt\":%d,\"downlink_pkt\":%d}", i ? "," : "",
+            cfg->rate_cfgs[i].rate, cfg->rate_cfgs[i].uplink_pkt, cfg->rate_cfgs[i].downlink_pkt);
+    fputs("]}\n", f);
+    int bad = ferror(f);
+    if (fclose(f)) bad = 1;
+    if (!bad) (void)rename(tmp, WEB_APPLIED_PATH);
+    unlink(tmp);
+}
+
+static int ReadWebLocalConfig(NsConfigDown_t *cfg)
+{
+    FILE *f = fopen("/run/rf-debug/local-config", "rb");
+    if (!f) return -1;
+    int valid = fread(cfg, sizeof(*cfg), 1, f) == 1 && fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    if (!valid || cfg->msg_type != MSG_TYPE_NS_CONFIG_DOWN ||
+        cfg->freq < 470008000 || cfg->freq > 510008000 ||
+        cfg->tdd_num < 1 || cfg->tdd_num > UINT8_MAX ||
+        cfg->nwk_num < 0 || cfg->nwk_num > 31 || cfg->slot_cfg != 0 ||
+        cfg->gps_enable < 0 || cfg->gps_enable > 1 ||
+        cfg->rate_num < 1 || cfg->rate_num > 4) return -1;
+    for (int i = 0; i < cfg->rate_num; ++i)
+        if (cfg->rate_cfgs[i].rate < 0 || cfg->rate_cfgs[i].rate > 7 ||
+            cfg->rate_cfgs[i].uplink_pkt < 0 || cfg->rate_cfgs[i].uplink_pkt > 16 ||
+            cfg->rate_cfgs[i].downlink_pkt < 0 || cfg->rate_cfgs[i].downlink_pkt > 16) return -1;
+    return 0;
+}
+
+static int StartBusiness(const NsConfigDown_t* config, const char* reason)
 {
     int ret;
 
-    TK8710ScanConfigLock();
     g_init_state = GW_INIT_IN_PROGRESS;
     g_init_error = 0;
-    GwStatusSet(GW_STATUS_CONFIGURING, "ns_config_received", 0);
+    GwStatusSet(GW_STATUS_CONFIGURING, reason, 0);
 
     ret = ApplyNsConfig(config);
     if (ret != 0) {
@@ -1738,7 +1878,6 @@ static int HandleNsConfig(const NsConfigDown_t* config)
             g_running = 0;
             printf("Fatal: NS configuration failed: %d; requesting program shutdown.\n", ret);
         }
-        TK8710ScanConfigUnlock();
         return ret;
     }
 
@@ -1746,15 +1885,162 @@ static int HandleNsConfig(const NsConfigDown_t* config)
     g_applied_ns_config = *config;
     g_applied_ns_valid = 1;
     g_init_state = GW_INIT_SUCCESS;
+    PublishWebAppliedConfig(config, getenv("TK8710_WEB_LOCAL_CONFIG") ? "manual" : "ns");
     if (g_running) GwStatusSet(GW_STATUS_RUNNING, "business_started", 0);
-    TK8710ScanConfigUnlock();
     return 0;
+}
+
+static int HandleNsConfig(const NsConfigDown_t* config)
+{
+    int ret;
+
+    TK8710ScanConfigLock();
+    g_wakeup_refresh_pending = 0;
+    ret = StartBusiness(config, g_wakeup_task != NULL ?
+                       "wakeup_restore_ns" : "ns_config_received");
+    if (g_wakeup_task != NULL) {
+        FinishWakeup(ret == 0 ? g_wakeup_error : WAKEUP_ERROR_RESTORE,
+                     ret == 0 ? WAKEUP_RECOVERY_NS : WAKEUP_RECOVERY_NONE);
+        IpcCommSetWakeupDataPaused(0);
+    }
+    TK8710ScanConfigUnlock();
+    return ret;
+}
+
+static void RequestWakeupRestoreConfig(uint64_t now_us)
+{
+    int ret = IpcCommSendConfigRefresh(&g_ipc_ctx);
+    g_wakeup_next_get_us = now_us + (ret == 0 ? WAKEUP_CONFIG_RETRY_US : 1000000ull);
+}
+
+static void BeginWakeupRestore(WakeupError error, int stopped)
+{
+    if (!stopped) {
+        int ret = TK8710HalReset();
+        if (ret == TK8710_HAL_OK) {
+            g_hal_initialized = 0;
+        } else if (ApplyRadioConfig(&g_applied_ns_config, NULL, 1) != 0) {
+            FinishWakeup(WAKEUP_ERROR_STOP, WAKEUP_RECOVERY_NONE);
+            GwStatusSet(GW_STATUS_FAULT, "wakeup_radio_reset_failed", ret);
+            g_fatal_error = 1;
+            g_running = 0;
+            return;
+        } else {
+            error = WAKEUP_ERROR_STOP;
+        }
+    }
+    g_wakeup_error = error;
+    uint64_t now_us = TK8710GetMonotonicTimeUs();
+    g_wakeup_deadline_us = now_us + WAKEUP_CONFIG_WAIT_US;
+    g_wakeup_refresh_pending = 1;
+    IpcCommSetWakeupTxActive(0);
+    IpcCommExpectConfigRefresh();
+    GwStatusSet(GW_STATUS_WAIT_NS, "wakeup_awaiting_ns_config", 0);
+    RequestWakeupRestoreConfig(now_us);
+}
+
+static void HandleWakeupRequest(const WakeupRequest* request)
+{
+    WakeupReplyState state = WAKEUP_REJECTED;
+    WakeupError error = WAKEUP_ERROR_INVALID_REQUEST;
+
+    if (!g_running) return;
+    if (!WakeupRequestValid(request)) goto reply;
+    for (unsigned int i = 0; i < WAKEUP_HISTORY_SIZE; ++i) {
+        GwWakeupTask* task = &g_wakeup_history[i];
+        const WakeupRequest* prior = &task->request;
+        if (strcmp(prior->request_id, request->request_id) != 0) continue;
+        if (prior->freq_hz != request->freq_hz || prior->mode != request->mode ||
+            prior->duration_ms != request->duration_ms || prior->wakeup_id != request->wakeup_id) {
+            error = WAKEUP_ERROR_ID_CONFLICT;
+            goto reply;
+        }
+        SendWakeupTaskReply(task);
+        return;
+    }
+
+    if (g_wakeup_task != NULL || TK8710ScanTaskIsActive() ||
+        !TK8710ScanConfigTryLock()) {
+        state = WAKEUP_BUSY;
+        error = WAKEUP_ERROR_RADIO_BUSY;
+        goto reply;
+    }
+    if (!g_wakeup_allowed || !g_applied_ns_valid ||
+        g_init_state != GW_INIT_SUCCESS || !g_ns_config_started) {
+        TK8710ScanConfigUnlock();
+        error = WAKEUP_ERROR_NOT_RUNNING;
+        goto reply;
+    }
+
+    g_wakeup_task = &g_wakeup_history[g_wakeup_next];
+    g_wakeup_next = (g_wakeup_next + 1u) % WAKEUP_HISTORY_SIZE;
+    g_wakeup_task->request = *request;
+    g_wakeup_task->reply = MakeWakeupReply(request->request_id, WAKEUP_ACCEPTED,
+                                          WAKEUP_ERROR_NONE);
+    SendWakeupTaskReply(g_wakeup_task);
+
+    g_init_state = GW_INIT_IN_PROGRESS;
+    g_wakeup_refresh_pending = 0;
+    IpcCommSetWakeupTxActive(1);
+    IpcCommSetWakeupDataPaused(1);
+    if (ApplyRadioConfig(&g_applied_ns_config, request, 0) == 0) {
+        g_wakeup_deadline_us = TK8710GetMonotonicTimeUs() +
+            (uint64_t)request->duration_ms * 1000u + WAKEUP_STOP_GRACE_US;
+        GwStatusSet(GW_STATUS_CONFIGURING, "wakeup_transmitting", 0);
+    } else {
+        BeginWakeupRestore(WAKEUP_ERROR_START, 0);
+    }
+    TK8710ScanConfigUnlock();
+    return;
+
+reply:
+    {
+        WakeupReply response = MakeWakeupReply(request->request_id, state, error);
+        if (IpcCommSendWakeupReply(&g_ipc_ctx, &response) != IPC_SMP_OK) {
+            fprintf(stderr, "Wakeup acknowledgement IPC send failed\n");
+        }
+    }
+}
+
+static void PollWakeup(void)
+{
+    if (!g_running) return;
+    for (unsigned int i = 0; i < WAKEUP_HISTORY_SIZE; ++i) {
+        if (g_wakeup_history[i].pending_reply) SendWakeupTaskReply(&g_wakeup_history[i]);
+    }
+    if (g_wakeup_task == NULL && !g_wakeup_refresh_pending) return;
+    if (!TK8710ScanConfigTryLock()) return;
+
+    uint64_t now_us = TK8710GetMonotonicTimeUs();
+    if (g_wakeup_task != NULL && !g_wakeup_refresh_pending) {
+        TK8710WakeupStatus status;
+        if (TK8710HalGetWakeupStatus(&status) != TK8710_HAL_OK) {
+            BeginWakeupRestore(WAKEUP_ERROR_SEND, 0);
+        } else if (status.state == TK8710_WAKEUP_DONE && status.stopped) {
+            BeginWakeupRestore(WAKEUP_ERROR_NONE, 1);
+        } else if (status.state == TK8710_WAKEUP_ERROR ||
+                   status.state == TK8710_WAKEUP_CANCELLED) {
+            BeginWakeupRestore(WAKEUP_ERROR_SEND, status.stopped);
+        } else if (now_us == 0 || now_us >= g_wakeup_deadline_us) {
+            BeginWakeupRestore(WAKEUP_ERROR_TIMEOUT, 0);
+        }
+    } else {
+        if (g_wakeup_task != NULL && now_us >= g_wakeup_deadline_us) {
+            int ret = StartBusiness(&g_applied_ns_config, "wakeup_restore_cached");
+            FinishWakeup(ret == 0 ? g_wakeup_error : WAKEUP_ERROR_RESTORE,
+                         ret == 0 ? WAKEUP_RECOVERY_CACHED : WAKEUP_RECOVERY_NONE);
+            IpcCommSetWakeupDataPaused(0);
+        }
+        if (g_running && now_us >= g_wakeup_next_get_us) RequestWakeupRestoreConfig(now_us);
+    }
+    TK8710ScanConfigUnlock();
 }
 
 static NsConfigDown_t g_pre_scan_config;
 static int g_pre_scan_valid;
 static int StartManagedScan(uint32_t start, uint32_t end, int mode)
 {
+    if (g_wakeup_task != NULL) return -1;
     g_pre_scan_valid = g_applied_ns_valid;
     if (!g_pre_scan_valid) return -1;
     g_pre_scan_config = g_applied_ns_config;
@@ -2177,6 +2463,20 @@ int main(int argc, char* argv[])
     GwGpsUseLocalWithoutRecovery(&g_gps_manager);
     printf("Waiting for explicit NS gps_enable policy before GPS startup\n");
 
+    if (getenv("TK8710_WEB_LOCAL_CONFIG")) {
+        NsConfigDown_t local_config = {0};
+        if (access("/run/rf-debug/manual", F_OK) || ReadWebLocalConfig(&local_config)) {
+            GwStatusSet(GW_STATUS_FAULT, "web_local_config_invalid", -1);
+            exit_code = 1;
+            goto shutdown;
+        }
+        if (HandleNsConfig(&local_config) != 0) {
+            exit_code = 1;
+            goto shutdown;
+        }
+        goto runtime_loop;
+    }
+
 #ifdef TK8710_GPS_TEST_HOOKS
     if (g_test_ns_config) {
         NsConfigDown_t test_config;
@@ -2205,6 +2505,7 @@ int main(int argc, char* argv[])
     
     // 设置配置处理回调函数
     IpcCommSetConfigHandler(HandleNsConfig);
+    IpcCommSetWakeupHandlers(HandleWakeupRequest, PollWakeup);
     TK8710ScanSetHandlers(StartManagedScan, RestoreManagedScan);
     
     if (IpcCommInit(&g_ipc_ctx) != 0) {
@@ -2287,9 +2588,10 @@ int main(int argc, char* argv[])
         printf("✅ 已收到并处理配置消息\n");
     }
     
-#ifdef TK8710_GPS_TEST_HOOKS
 runtime_loop:
-#endif
+    TK8710ScanConfigLock();
+    g_wakeup_allowed = ipc_started;
+    TK8710ScanConfigUnlock();
     /* 8. 主循环 - 等待中断并进行中断处理 */
     while (g_running) {
         GwStatusTouch();
@@ -2514,6 +2816,7 @@ shutdown:
 
     /* 停止Web扫频IPC服务 */
     TK8710ScanIpcServerStop();
+    unlink(WEB_APPLIED_PATH);
 
     /* 停止核间通信 */
     printf("停止核间通信...\n");

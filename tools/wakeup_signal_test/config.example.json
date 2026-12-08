@@ -5,6 +5,11 @@
   "password_env": "TK8710_SSH_PASSWORD",
   "known_hosts": null,
   "serial_port": "auto",
+  "multi_terminal": true,
+  "test_type": "matching",
+  "receiver_id_offset": 1,
+  "receiver_mode": 0,
+  "receiver_frequency_hz": 0,
   "baudrate": 115200,
   "local_bin": "../../build_rk3506/Test8710RFTxTone",
   "frequency_hz": 492300000,
@@ -24,5 +29,9 @@
   "stop_timeout": 30,
   "timer_wakeup_ms": 5000,
   "timer_guard_ms": 200,
-  "recovery_timeout": 8
+  "recovery_timeout": 8,
+  "recovery_margin_ms": 1000,
+  "ready_guard_ms": 500,
+  "sleep_ack_timeout_ms": 500,
+  "min_radio_window_ms": 2000
 }

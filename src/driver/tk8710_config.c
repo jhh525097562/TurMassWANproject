@@ -1515,6 +1515,12 @@ int TK8710DebugCtrl(TK8710DebugCtrlType ctrlType, CtrlOptType optType,
             TK8710_LOG_CONFIG_INFO("测试RF频率寄存器...\n");
             test_rf_freq_regs();
             
+            /* A non-NULL volatile-only option skips one-time-programmable storage. */
+            if (inputParams && *(const uint8_t *)inputParams) {
+                TK8710_LOG_CONFIG_INFO("Volatile register test completed (eFuse skipped)\n");
+                return TK8710_OK;
+            }
+
             /* Test efuse read/write */
             TK8710_LOG_CONFIG_INFO("Test efuse read/write...\n");
             {
