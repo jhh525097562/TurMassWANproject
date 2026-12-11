@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TurMassWanNsExCfg>
+    <MqttUserName></MqttUserName>    <!-- MQTT的用户名 -->
+    <MqttPassword></MqttPassword>    <!-- MQTT的密钥 -->
+    <GatewayMqttUrl>tcp://127.0.0.1:1883</GatewayMqttUrl>    <!-- 连接网关的MQTT的URL -->
+    <DbUrl>127.0.0.1:3306</DbUrl>    <!-- 数据库URL，为空时通过配置文件同步数据 -->
+    <DbDataSource>turmasswan</DbDataSource>    <!-- 数据源 -->
+    <DbUserName></DbUserName>    <!-- 数据库账号 -->
+    <DbPassword></DbPassword>    <!-- 数据库密码 -->
+    <MergeTimeout>250</MergeTimeout>    <!-- 重复数据合并的超时时间，单位毫秒 -->
+    <LogLevel>4</LogLevel>    <!-- 日志级别  0-PanicLevel, 1-FatalLevel 2-ErrorLevel 3-WarnLevel 4-InfoLevel 5-DebugLevel 6-TraceLevel -->
+</TurMassWanNsExCfg>

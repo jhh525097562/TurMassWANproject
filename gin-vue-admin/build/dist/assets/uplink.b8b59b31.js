@@ -1,0 +1,4 @@
+/*! 
+ Build based on gin-vue-admin 
+ Time : 1793161444000 */
+import{s as e,i as t}from"./index.3e65f7e8.js";const a=(e,a)=>{if(void 0!==e.data){if("application/json"===e.data.type){const a=new FileReader;a.onload=function(){const e=JSON.parse(a.result).msg;t({showClose:!0,message:e,type:"error"})},a.readAsText(new Blob([e.data]))}}else{var o=window.URL.createObjectURL(new Blob([e])),s=document.createElement("a");s.style.display="none",s.href=o,s.download=a;var l=new MouseEvent("click");s.dispatchEvent(l)}},o=t=>e({url:"/uplink/list",method:"get",params:t}),s=(t,o)=>{e({url:"/uplink/export",method:"post",data:{fileName:o,infoList:t},responseType:"blob"}).then((e=>{a(e,o)}))},l=t=>e({url:"/uplink/exportAll",method:"post",data:t,responseType:"blob"}).then((e=>{a(e,t.fileName)})),n=t=>e({url:"/uplink/delete",method:"delete",data:t});export{l as a,n as d,s as e,o as g};

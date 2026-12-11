@@ -1,0 +1,4 @@
+/*! 
+ Build based on gin-vue-admin 
+ Time : 1793161444000 */
+!function(){var t=document.createElement("style");t.innerHTML=".bottom-info{color:#888;height:30px;line-height:12px}.bottom-info a{color:#888}.bottom-info div{display:flex;justify-content:center}.bottom-info div span{margin:0 3px}\n",document.head.appendChild(t),System.register(["./index-legacy.7415fcc4.js"],(function(t){"use strict";var e,n,o,i,r,c;return{setters:[function(t){e=t._,n=t.b,o=t.o,i=t.c,r=t.d,c=t.e}],execute:function(){var a={name:"BottomInfo"},l={class:"bottom-info"},d=r("span",null,"版权所有 © ",-1),u=r("span",null,[r("a",{href:"http://www.turboes.com/"},"武汉拓宝科技股份有限公司")],-1);t("default",e(a,[["render",function(t,e,a,f,s,m){var p=n("el-divider");return o(),i("div",l,[r("div",null,[c(p,{direction:"vertical"}),d,u])])}]]))}}}))}();

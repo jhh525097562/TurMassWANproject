@@ -1,0 +1,4 @@
+/*! 
+ Build based on gin-vue-admin 
+ Time : 1793161444000 */
+import{s as e}from"./index.3e65f7e8.js";const a=a=>e({url:"/gateway_profile/add",method:"post",data:a}),t=a=>e({url:"/gateway_profile/delete",method:"delete",data:a}),r=a=>e({url:"/gateway_profile/update",method:"put",data:a}),l=a=>e({url:"/gateway_profile/list",method:"get",params:a}),s=a=>e({url:"/gateway_profile/get",method:"get",params:a}),o={1:4703e5,2:4728e5,3:4708e5,4:4733e5,5:4713e5,6:4738e5,7:4718e5,8:4743e5,9:4723e5,10:4748e5},u=(e,a=1)=>{const t=Number(e),r=Number(a);return(o[t]||o[10])+5e6*(r-1)},d=(e=1)=>Object.keys(o).map((a=>{const t=Number(a);return{label:`${t}(${u(t,e)})`,value:t}})),m=e=>Array.from({length:8},((a,t)=>{const r=t+1;return{label:`${r}(${u(e,r)})`,value:r}}));export{m as a,d as b,u as c,t as d,s as e,a as f,l as g,r as u};
