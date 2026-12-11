@@ -1,3 +1,6 @@
+#include "mac_api.h"
+
+#if MAC_ENABLE_LAN
 #include "mac_lan.h"
 #include "mac_lan_sync.h"
 #include "mac_lan_asyn.h"
@@ -57,3 +60,5 @@ void MacRestartLan(void)
         return MacRestartLanAsyn();
     }
 }
+
+#endif

@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifndef MAC_ENABLE_LAN
+#define MAC_ENABLE_LAN 1
+#endif
+
 #define FREQ_MIN               50000000
 #define FREQ_MAX               1040000000
 #define UP_NUM_MAX             100
@@ -354,7 +358,7 @@ typedef struct
 typedef struct
 {
     uint32_t searchTimeout;  // 搜网超时时间
-    uint32_t sendTimeout;    // 发包超时（仅带确认数据包有效）
+    uint32_t sendTimeout;    // 带确认发包超时，WAN Class A 无确认上行也使用此时长保频（毫秒）
     uint32_t monitorTimeout; // 侦听广播超时时间（即脱网判断，仅适用于同步模式）
 } MacTimeoutCfg;
 

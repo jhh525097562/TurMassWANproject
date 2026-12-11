@@ -40,6 +40,12 @@ typedef enum {
     STABILITY_MODE, // 稳定性测试模式
 } WanTestMode;
 
+typedef enum {
+    WAN_RX_BROADCAST_FREQ,
+    WAN_RX_UPLINK_FREQ,
+    WAN_RX_HELD_UPLINK_FREQ,
+} WanRxFreqMode;
+
 extern uint8_t       gInitFlag;
 extern MacInitCfg    gMacInitCfg;
 extern MacWorkInfo   gMacWorkInfo;
@@ -49,6 +55,10 @@ static int           sJoinRandIndex                = 0;
 static uint8_t       sJoinRcvBrdNum                = 0;
 static uint8_t       sJoinFlag                     = 0;
 static uint8_t       sSuccessFlag                  = 0;
+static uint32_t      sRecoveryFreq                 = 0;
+static uint8_t       sResyncPending                = 0;
+static uint64_t      sNoAckHopDeadline             = 0;
+static int32_t       sNoAckHopOffset               = 0;
 static SendType      sSendType                     = SEND_IDLE;
 static uint8_t       sRcvTimeoutFlag               = 0;
 static uint8_t       sMonitorTimeoutFlag           = 0;
@@ -105,7 +115,8 @@ static uint8_t MacWanSyncBrdProcess(MacStatusEvent *event, MacStatusInfo *info, 
 static uint8_t MacWanSyncBrdTimeout(MacStatusEvent *event, MacStatusInfo *info);
 
 static MacRet MacWanSyncInitSlot(void);
-static void   MacWanSyncSetSlot(uint8_t rcvHopFlag, uint8_t slotIdx, int txPower);
+static APIRet MacWanSyncSetSlot(WanRxFreqMode rxMode, uint8_t slotIdx, int txPower);
+static uint32_t MacWanSyncSendTimeoutMs(void);
 
 static uint8_t MacWanSyncJoinProcess(MacStatusEvent *event, MacStatusInfo *info, Status *status);
 static MacRet  MacWanSyncJoinRequest(void);
@@ -128,7 +139,7 @@ static void    MacWanSyncRcvTimeoutCb(void);
 
 static MacRet   MacWanSetSlotBuf(uint8_t dataRateIndex, uint8_t parseSlotFlag);
 static void     MacWanParseBrdHeaderSlot(uint8_t rateIdx, PacketNum *packetNum, uint16_t offset);
-static uint32_t MacWanCalcGapTime(void);
+static uint32_t MacWanCalcGapTime(uint8_t tddNum);
 static uint8_t  MacWanAckProcess(MacWanPkt *macPkt, TxStatus *txStatus, MacStatusEvent *event, uint8_t *ret);
 static void     MacWanSetResend(uint8_t ackValue);
 static int      MacWanPowerCtrl(void);
@@ -143,6 +154,8 @@ MacRet MacInitWanSync(void)
 {
     if (gInitFlag) {
         gInitFlag = 0;
+        sRecoveryFreq = 0;
+        sResyncPending = 0;
         if ((MacParamGet() == MAC_SUCCESS) && (gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum >= 4) &&
             (WAN_BRD_LEN == ((OptsSetSlotValue *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[2])->len)) {
             uint8_t dataRateIndex = (MAC_RATE_MODE_18 == gMacInitCfg.basicCfg.rateMode[1]) ? 7 : gMacInitCfg.basicCfg.rateMode[1] - MAC_RATE_MODE_5;
@@ -189,6 +202,9 @@ void MacWanSetRateMode(MacRateMode rateMode)
         uint8_t dataRateIndex = (MAC_RATE_MODE_18 == rateMode) ? 7 : rateMode - MAC_RATE_MODE_5;
 
         if (MacWanSetSlotBuf(dataRateIndex, false) == MAC_SUCCESS) {
+            if (sDataRateIndex != dataRateIndex) {
+                sNoAckHopDeadline = 0;
+            }
             sDataRateIndex = dataRateIndex;
             if (gMacInitCfg.advancedCfg.securityCfg.mode % 2) {
                 gMacWorkInfo.nwkStatusInfoExt.txLenMax = ((OptsSetSlotValue *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[gMacWorkInfo.realUpIdx * 2])->len - 15;
@@ -203,6 +219,8 @@ MacRet MacCtrlWanSync(MacCtrlType type, void *param)
 {
     switch (type) {
         case START_DISASSOCIATION: {
+            sRecoveryFreq = 0;
+            sResyncPending = 0;
             if (NWK_SUCCESS == gMacWorkInfo.nwkStatusInfo.status) {
                 if (MacWanSyncSendDisassociation() != MAC_SUCCESS) {
                     MacWanSyncDisassociationClear();
@@ -219,6 +237,7 @@ MacRet MacCtrlWanSync(MacCtrlType type, void *param)
         }
         case START_JOIN: {
             if ((gMacInitCfg.basicCfg.freqCfg.num > 0) || (gMacInitCfg.basicCfg.freqSlot.freqs[0] > 0)) {
+                sRecoveryFreq = 0;
                 timer_disable(TIMER1);
                 gMacWorkInfo.sendDataLen = 0;
                 memset(&gMacWorkInfo.nwkStatusInfo.bcnInfo, 0, sizeof(gMacWorkInfo.nwkStatusInfo.bcnInfo));
@@ -293,18 +312,12 @@ uint8_t MacCheckStatusWanSync(MacStatusEvent *event, MacStatusInfo *info)
                 }
                 ret = MacWanSyncMonitorTimeout(event, info);
             } else if ((gMacWorkInfo.txStatus >= TX_SEND) && (gMacWorkInfo.txStatus <= TX_REPEAT_3)) {
-                uint32_t sendTimeout = gMacWorkInfo.slotPeriodLen * gMacWorkInfo.nwkStatusInfo.joinInfo.tddNum * 5 / 1000;
-                if (gMacInitCfg.advancedCfg.timeoutCfg.sendTimeout > 0) {
-                    sendTimeout = gMacInitCfg.advancedCfg.timeoutCfg.sendTimeout;
-                } else if (sendTimeout < SYNC_SEND_TIMEOUT) {
-                    sendTimeout = SYNC_SEND_TIMEOUT;
-                }
-                if (((SysTimer_GetLoadValue() >> 5) - gMacWorkInfo.sendStartTick) > sendTimeout * 1000) {
+                if (((SysTimer_GetLoadValue() >> 5) - gMacWorkInfo.sendStartTick) > (uint64_t)MacWanSyncSendTimeoutMs() * 1000) {
                     ret = MacWanSyncSendTimeout(event, info);
                 }
             } else if (sRcvTimeoutFlag) {
                 sRcvTimeoutFlag = 0;
-                MacWanSyncSetSlot(false, gMacWorkInfo.realUpIdx, MAC_P20_DBM);
+                MacWanSyncSetSlot(WAN_RX_BROADCAST_FREQ, gMacWorkInfo.realUpIdx, MAC_P20_DBM);
             }
         } else if (NWK_ACTIVE_LEAVE == gMacWorkInfo.nwkStatusInfo.status) {
             if (TX_SEND == gMacWorkInfo.txStatus) {
@@ -445,10 +458,18 @@ static void MacCtrlWanSyncScan(void)
         if (sizeof(gMacWorkInfo.nwkStatusInfoExt.searchMasterGatewayFlag) > gMacInitCfg.basicCfg.freqCfg.num) {
             memset(&gMacWorkInfo.nwkStatusInfoExt.searchMasterGatewayFlag[gMacInitCfg.basicCfg.freqCfg.num], 0, sizeof(gMacWorkInfo.nwkStatusInfoExt.searchMasterGatewayFlag) - gMacInitCfg.basicCfg.freqCfg.num);
         }
-        gMacWorkInfo.nwkStatusInfoExt.searchMasterGatewayFlag[0] = 0;
-        gMacWorkInfo.nwkStatusInfo.bcnInfo.freq                  = gMacInitCfg.basicCfg.freqCfg.list[0];
-        gMacWorkInfo.nwkStatusInfo.brdInfo.freq                  = gMacInitCfg.basicCfg.freqCfg.list[0] + WAN_BRD_FREQ_OFFSET;
-        sJoinRandIndex                                           = 0;
+        sJoinRandIndex = 0;
+        if (sRecoveryFreq) {
+            for (uint8_t i = 0; i < gMacInitCfg.basicCfg.freqCfg.num; i++) {
+                if (gMacInitCfg.basicCfg.freqCfg.list[i] == sRecoveryFreq) {
+                    sJoinRandIndex = i;
+                    break;
+                }
+            }
+        }
+        gMacWorkInfo.nwkStatusInfoExt.searchMasterGatewayFlag[sJoinRandIndex] = 0;
+        gMacWorkInfo.nwkStatusInfo.bcnInfo.freq = gMacInitCfg.basicCfg.freqCfg.list[sJoinRandIndex];
+        gMacWorkInfo.nwkStatusInfo.brdInfo.freq = gMacWorkInfo.nwkStatusInfo.bcnInfo.freq + WAN_BRD_FREQ_OFFSET;
     }
 
     if (sTestCtrl.mode && (sTestJoinNum < 255)) {
@@ -465,6 +486,9 @@ static void MacCtrlWanSyncScan(void)
 
 static void MacWanSyncBrdSearch(void)
 {
+    sResyncPending = 0;
+    sNoAckHopDeadline = 0;
+
     InitCfg initCfg = {
         SYNC_8710, 0, 2, IRQ_LAST_SLOT, {0, 0},
             0
@@ -501,12 +525,43 @@ static uint8_t MacWanSyncBrdProcess(MacStatusEvent *event, MacStatusInfo *info, 
                 sTestBrdNum++;
             }
 
-            MacWanDecodeBrdHeader(&sBrdHeader, &gMacWorkInfo.rcvSubBuf[MAC_HEADER_LEN]);
+            uint8_t *brdConfig = &gMacWorkInfo.rcvSubBuf[MAC_HEADER_LEN];
+            uint8_t tddNum = brdConfig[0] ? brdConfig[0] : 1;
+            uint8_t tddIdx = brdConfig[1];
+            if (sRecoveryFreq) {
+                MacWanHeader header;
+                MacDecodeHeader(&header, gMacWorkInfo.rcvSubBuf, WAN_BRD_LEN);
+                if ((BROADCAST != header.part1.frameType) || !tddIdx || (tddIdx > tddNum)) {
+                    return 0;
+                }
+            }
+            brdConfig[1] = 0;
+            uint8_t *savedConfig = &gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[MAX_SLOT_NUM * 2];
+            if (sResyncPending) {
+                if ((memcmp(savedConfig, brdConfig, sizeof(WanBrdHeader) - 3) != 0) ||
+                    ((WanBrdHeader *)brdConfig)->testCtrl.mode) {
+                    return 0;
+                }
+                sTddIdx = tddIdx;
+                sRecoveryFreq = 0;
+                sResyncPending = 0;
+                sSuccessFlag = 0;
+                gMacWorkInfo.nwkStatusInfo.status = NWK_SUCCESS;
+                SetSignalQuality(&bcnQuality, &brdQuality, NULL);
+                for (int i = 0; i < DATA_QUALITY_NUM; i++) {
+                    sBrdQuality[i] = brdQuality;
+                }
+                sDataQualityIndex = 0;
+                MacWanSyncMonitorInit(0);
+                memcpy(&info->nwkStatusInfo, &gMacWorkInfo.nwkStatusInfo, sizeof(NwkStatusInfo));
+                *event = NWK_EVENT;
+                return 1;
+            }
+
+            MacWanDecodeBrdHeader(&sBrdHeader, brdConfig);
             if (MacWanSetSlotBuf(dataRateIndex, true) == MAC_SUCCESS) {
-                gMacWorkInfo.nwkStatusInfo.joinInfo.tddNum = (gMacWorkInfo.rcvSubBuf[3] == 0) ? 1 : gMacWorkInfo.rcvSubBuf[3];
-                sDataRateIndex                             = dataRateIndex;
-                memcpy(&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[MAX_SLOT_NUM * 2], &gMacWorkInfo.rcvSubBuf[MAC_HEADER_LEN], sizeof(WanBrdHeader));
-                gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[MAX_SLOT_NUM * 2 + 1] = 0;
+                sDataRateIndex = dataRateIndex;
+                memcpy(savedConfig, brdConfig, sizeof(WanBrdHeader));
                 if (gMacInitCfg.advancedCfg.securityCfg.mode % 2) {
                     gMacWorkInfo.nwkStatusInfoExt.txLenMax = ((OptsSetSlotValue *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[gMacWorkInfo.realUpIdx * 2])->len - 15;
                 } else {
@@ -514,19 +569,33 @@ static uint8_t MacWanSyncBrdProcess(MacStatusEvent *event, MacStatusInfo *info, 
                 }
                 SetSignalQuality(&bcnQuality, &brdQuality, NULL);
 
-                MacWanSyncInitSlot();
-                if (gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum % 4 == 0) {
-                    uint32_t idleTime = MacWanCalcGapTime();
-                    if (idleTime > 0) {
-                        *(uint32_t *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum * 2] = idleTime;
-                        gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum++;
-                        MacWanSyncInitSlot();
+                if (MacWanSyncInitSlot() != MAC_SUCCESS) {
+                    MacWanSyncBrdSearch();
+                    return 0;
+                }
+                uint32_t idleTime = MacWanCalcGapTime(tddNum);
+                if (idleTime > 0) {
+                    *(uint32_t *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum * 2] = idleTime;
+                    gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum++;
+                    if (MacWanSyncInitSlot() != MAC_SUCCESS) {
+                        MacWanSyncBrdSearch();
+                        return 0;
                     }
                 }
-                MacWanFreqCfoCtrl(0);
-                Tk86xxOpenRadio();
-                gMacWorkInfo.nwkStatusInfo.status              = NWK_JOIN;
+                sResyncPending = sRecoveryFreq && !sBrdHeader.testCtrl.mode && (tddNum == gMacWorkInfo.nwkStatusInfo.joinInfo.tddNum);
+                MacWanFreqCfoCtrl(sResyncPending);
+                if (Tk86xxOpenRadio() != API_SUCCESS) {
+                    MacWanSyncBrdSearch();
+                    return 0;
+                }
                 gMacWorkInfo.nwkStatusInfoExt.timeoutStartTick = SysTimer_GetLoadValue() >> 5;
+                if (sResyncPending) {
+                    // Wait for a matching broadcast with the new PHY slot table active.
+                    return 0;
+                }
+                sRecoveryFreq = 0;
+                gMacWorkInfo.nwkStatusInfo.joinInfo.tddNum = tddNum;
+                gMacWorkInfo.nwkStatusInfo.status              = NWK_JOIN;
                 sJoinFlag                                      = 1;
 
                 memcpy(&info->nwkStatusInfo, &gMacWorkInfo.nwkStatusInfo, sizeof(NwkStatusInfo));
@@ -570,6 +639,7 @@ static uint8_t MacWanSyncBrdTimeout(MacStatusEvent *event, MacStatusInfo *info)
 
 static MacRet MacWanSyncInitSlot(void)
 {
+    sNoAckHopDeadline = 0;
     ChipInfo info;
     uint8_t  slotNum = gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum / 4 * 4;
     InitCfg  initCfg = {
@@ -621,8 +691,21 @@ static MacRet MacWanSyncInitSlot(void)
     }
 }
 
-static void MacWanSyncSetSlot(uint8_t rcvHopFlag, uint8_t slotIdx, int txPower)
+static uint32_t MacWanSyncSendTimeoutMs(void)
 {
+    uint32_t configured = gMacInitCfg.advancedCfg.timeoutCfg.sendTimeout;
+    if (configured) {
+        return configured;
+    }
+    uint32_t frameTimeout = (uint64_t)gMacWorkInfo.slotPeriodLen * gMacWorkInfo.nwkStatusInfo.joinInfo.tddNum * 5 / 1000;
+    return frameTimeout < SYNC_SEND_TIMEOUT ? SYNC_SEND_TIMEOUT : frameTimeout;
+}
+
+static APIRet MacWanSyncSetSlot(WanRxFreqMode rxMode, uint8_t slotIdx, int txPower)
+{
+    if (WAN_RX_HELD_UPLINK_FREQ != rxMode || gMacInitCfg.basicCfg.freqSlot.freqs[2]) {
+        sNoAckHopDeadline = 0;
+    }
     if (0 == gMacInitCfg.basicCfg.freqSlot.freqs[2]) {
         SlotCfg slotCfg[2] = {
             [0] = {.slotType = SLOT_DATA, .slotState = SLOT_TX, .txPower = txPower, .timeLen = 0, .bcnId = 0, .slotLenOffset = 0},
@@ -650,21 +733,32 @@ static void MacWanSyncSetSlot(uint8_t rcvHopFlag, uint8_t slotIdx, int txPower)
         } else if ((RATE_MODE_11 == slotCfg[0].rateMode) || (RATE_MODE_18 == slotCfg[0].rateMode)) {
             hopFreq = 420000;
         }
-        offset          = (uint32_t)rand() % hopFreq - hopFreq / 2;
+        uint64_t now = 0;
+        if (WAN_RX_HELD_UPLINK_FREQ == rxMode) {
+            now = SysTimer_GetLoadValue() >> 5;
+        }
+        bool reuseHop = (WAN_RX_HELD_UPLINK_FREQ == rxMode) && (now < sNoAckHopDeadline);
+        offset = reuseHop ? sNoAckHopOffset : (int32_t)((uint32_t)rand() % hopFreq) - (int32_t)(hopFreq / 2);
         slotCfg[0].freq = gMacWorkInfo.nwkStatusInfo.bcnInfo.freq + offset;
         if ((gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum % 4) && (slotIdx + 3 == gMacWorkInfo.nwkStatusInfoExt.searchSetSlotNum)) {
             slotCfg[1].slotLenOffset = *(uint32_t *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[(slotIdx + 2) * 2];
         }
-        if (rcvHopFlag) {
+        if (WAN_RX_BROADCAST_FREQ != rxMode) {
             slotCfg[1].freq = slotCfg[0].freq;
         } else {
             slotCfg[1].freq = gMacWorkInfo.nwkStatusInfo.brdInfo.freq;
         }
-        Tk86xxSetSlot(slotIdx, 2, slotCfg);
+        APIRet ret = Tk86xxSetSlot(slotIdx, 2, slotCfg);
+        if ((API_SUCCESS == ret) && (WAN_RX_HELD_UPLINK_FREQ == rxMode) && !reuseHop) {
+            sNoAckHopOffset = offset;
+            sNoAckHopDeadline = now + (uint64_t)MacWanSyncSendTimeoutMs() * 1000;
+        }
         if (gPrintMask) {
             tk_printf("+HOP_FREQ_POWER:%u,%u,%d,%d,%d\r\n", slotCfg[0].freq, slotCfg[1].freq, offset, txPower, slotCfg[0].rateMode);
         }
+        return ret;
     }
+    return API_SUCCESS;
 }
 
 static uint8_t MacWanSyncJoinProcess(MacStatusEvent *event, MacStatusInfo *info, Status *status)
@@ -761,7 +855,7 @@ static MacRet MacWanSyncJoinRequest(void)
     memcpy(param.deviceEUI, gMacInitCfg.basicCfg.deviceEUI, sizeof(param.deviceEUI));
     memcpy(param.deviceNonce, (uint8_t *)&gMacWorkInfo.nwkStatusInfoExt.deviceNonce, sizeof(param.deviceNonce));
     MacWanEncodeJoin(&param, joinRequestData, &joinRequestDataLen);
-    MacWanSyncSetSlot(true, gMacWorkInfo.realUpIdx, txPower);
+    MacWanSyncSetSlot(WAN_RX_UPLINK_FREQ, gMacWorkInfo.realUpIdx, txPower);
     if (Tk86xxSendData(gMacWorkInfo.realUpIdx, joinRequestData, joinRequestDataLen) == API_SUCCESS) {
         return MAC_SUCCESS;
     } else {
@@ -1066,6 +1160,20 @@ static void MacWanSyncMonitorTimeoutCb(void)
 static uint8_t MacWanSyncMonitorTimeout(MacStatusEvent *event, MacStatusInfo *info)
 {
     Tk86xxCloseRadio();
+    if (!sTestCtrl.mode) {
+        sRecoveryFreq = gMacWorkInfo.nwkStatusInfo.bcnInfo.freq;
+        sJoinFlag = 0;
+        sSendType = SEND_IDLE;
+        gMacWorkInfo.txStatus = TX_IDLE;
+        gMacWorkInfo.sendAckReq = 0;
+        gMacWorkInfo.rcvSubPkt.num = 0;
+        gMacWorkInfo.rcvSubFlag = 0;
+        gMacWorkInfo.rcvFinish = 0;
+        gMacWorkInfo.rcvDataInfo.len = 0;
+        sRcvPayloadLen = 0;
+        timer_disable(TIMER2);
+        sRcvTimeoutFlag = 0;
+    }
     MacCtrlWanSyncScan();
     gMacWorkInfo.sendDataLen = 0;
     memcpy(&info->nwkStatusInfo, &gMacWorkInfo.nwkStatusInfo, sizeof(NwkStatusInfo));
@@ -1139,8 +1247,13 @@ static MacRet MacWanSyncSendSubPkt(void)
     if (!sTestCtrl.mode) {
         MacWanFreqCfoCtrl(0);
     }
+    uint64_t previousHopDeadline = sNoAckHopDeadline;
     if (1 == gMacWorkInfo.sendSubPkt.idx) {
-        MacWanSyncSetSlot(true, gMacWorkInfo.realUpIdx, txPower);
+        bool holdHop = (MAC_WAN_SYNC_A == gMacInitCfg.basicCfg.deviceMode) && !sTestCtrl.mode && !gMacWorkInfo.sendAckReq;
+        WanRxFreqMode rxMode = holdHop ? WAN_RX_HELD_UPLINK_FREQ : WAN_RX_UPLINK_FREQ;
+        if (MacWanSyncSetSlot(rxMode, gMacWorkInfo.realUpIdx, txPower) != API_SUCCESS && holdHop) {
+            return MAC_FAILED;
+        }
     }
     if ((0 == gMacInitCfg.basicCfg.freqSlot.freqs[2]) && (MAC_WAN_SYNC_C == gMacInitCfg.basicCfg.deviceMode)) {
         MacWanSyncRcvTimeoutInit();
@@ -1148,6 +1261,9 @@ static MacRet MacWanSyncSendSubPkt(void)
     if (Tk86xxSendData(gMacWorkInfo.realUpIdx, sendRequestData, sendRequestDataLen) == API_SUCCESS) {
         return MAC_SUCCESS;
     } else {
+        if (sNoAckHopDeadline != previousHopDeadline) {
+            sNoAckHopDeadline = 0;
+        }
         gMacWorkInfo.sendStartTick = 0;
 
         return MAC_FAILED;
@@ -1170,7 +1286,7 @@ static MacRet MacWanSyncSendAck(void)
 
     MacWanEncodeData(&param, sendRequestData, &sendRequestDataLen, sendCtrl, 0, 0);
     if (gMacInitCfg.basicCfg.deviceMode == MAC_WAN_SYNC_C) {
-        MacWanSyncSetSlot(false, gMacWorkInfo.realUpIdx, txPower);
+        MacWanSyncSetSlot(WAN_RX_BROADCAST_FREQ, gMacWorkInfo.realUpIdx, txPower);
     }
     if (Tk86xxSendData(gMacWorkInfo.realUpIdx, sendRequestData, sendRequestDataLen) == API_SUCCESS) {
         return MAC_SUCCESS;
@@ -1188,7 +1304,7 @@ static MacRet MacWanSyncSendDisassociation(void)
 
     memcpy(param.deviceEUI, gMacInitCfg.basicCfg.deviceEUI, sizeof(param.deviceEUI));
     MacWanEncodeDisassociation(&param, disassociationRequestData, &disassociationRequestDataLen);
-    MacWanSyncSetSlot(false, gMacWorkInfo.realUpIdx, txPower);
+    MacWanSyncSetSlot(WAN_RX_BROADCAST_FREQ, gMacWorkInfo.realUpIdx, txPower);
     if (Tk86xxSendData(gMacWorkInfo.realUpIdx, disassociationRequestData, disassociationRequestDataLen) == API_SUCCESS) {
         return MAC_SUCCESS;
     } else {
@@ -1299,14 +1415,14 @@ static void MacWanParseBrdHeaderSlot(uint8_t rateIdx, PacketNum *packetNum, uint
     ((OptsSetSlotValue *)&gMacWorkInfo.nwkStatusInfoExt.searchSetSlot[offset + 6])->len  = (packetNum->downlinkNum + 1) * dataPktLen;
 }
 
-static uint32_t MacWanCalcGapTime(void)
+static uint32_t MacWanCalcGapTime(uint8_t tddNum)
 {
     uint32_t minGap = 0;
 
     for (uint32_t secondNum = 1; secondNum <= IDLE_TIME_SECOND_NUM_MAX; secondNum++) {
         uint32_t totalTime = secondNum * 1000000;
-        for (uint32_t frameNum = 1; frameNum <= IDLE_TIME_FRAME_NUM_MAX; frameNum++) {
-            if ((totalTime % frameNum == 0) && (frameNum % gMacWorkInfo.nwkStatusInfo.joinInfo.tddNum == 0)) {
+        for (uint32_t frameNum = tddNum; frameNum <= IDLE_TIME_FRAME_NUM_MAX; frameNum += tddNum) {
+            if (totalTime % frameNum == 0) {
                 uint32_t period = totalTime / frameNum;
                 if (period == gMacWorkInfo.slotPeriodLen) {
                     return 0;
@@ -1443,6 +1559,11 @@ static int MacWanPowerCtrl(void)
 
 static void MacWanRateCtrl(void)
 {
+    // Keep the receive rate and its slot aligned with the held frequency.
+    if (sNoAckHopDeadline && ((SysTimer_GetLoadValue() >> 5) < sNoAckHopDeadline ||
+                              (TX_SEND == gMacWorkInfo.txStatus && gMacWorkInfo.sendSubPkt.idx > 1))) {
+        return;
+    }
     int     brdSnrSum     = 0;
     int     brdSnrAvg     = 0;
     uint8_t dataRateIndex = (MAC_RATE_MODE_18 == gMacInitCfg.basicCfg.rateMode[0]) ? 7 : gMacInitCfg.basicCfg.rateMode[0] - MAC_RATE_MODE_5;
@@ -1504,6 +1625,7 @@ static void MacWanPrintRx(uint8_t slotIdx, uint8_t *rcvBuf, uint16_t len, Signal
 
 static void MacWanInitTest(TestCtrl testCtrl)
 {
+    sNoAckHopDeadline = 0;
     sTestCtrl            = testCtrl;
     sTestDataSendNum     = 1;
     sTestDataRcvNum      = 0;

@@ -216,14 +216,26 @@ static at_result_e at_devmode_set(const char *param)
         endChar = ';';
     }
     if ((2 == sscanf(param, "%d%c", &deviceMode, &newline)) &&
-        (deviceMode >= MAC_LAN_SYNC) && (deviceMode <= MAC_RCV_TEST) && (endChar == newline)) {
-        if ((g_app_param.initCfg.basicCfg.deviceMode != deviceMode) && (deviceMode <= MAC_WAN_SYNC_C)) {
+        (deviceMode >= (MAC_ENABLE_LAN ? MAC_LAN_SYNC : MAC_WAN_SYNC_A)) && (deviceMode <= MAC_RCV_TEST) && (endChar == newline)) {
+        MacDeviceMode savedMode = g_app_param.initCfg.basicCfg.deviceMode;
+        MacRet ret;
+#if !MAC_ENABLE_LAN
+        if ((savedMode <= MAC_LAN_ASYN) && (deviceMode <= MAC_WAN_SYNC_C)) {
             g_app_param.initCfg.basicCfg.deviceMode = deviceMode;
-            if (save) {
-                app_param_set((uint8_t *)&g_app_param, sizeof(g_app_param));
-            }
+            ret = MacInit(&g_app_param.initCfg);
+            g_app_param.initCfg.basicCfg.deviceMode = savedMode;
+        } else
+#endif
+        {
+            ret = MacSet(DEVICE_MODE, &deviceMode);
         }
-        if (MacSet(DEVICE_MODE, &deviceMode) == MAC_SUCCESS) {
+        if (ret == MAC_SUCCESS) {
+            if ((savedMode != deviceMode) && (deviceMode <= MAC_WAN_SYNC_C)) {
+                g_app_param.initCfg.basicCfg.deviceMode = deviceMode;
+                if (save) {
+                    app_param_set((uint8_t *)&g_app_param, sizeof(g_app_param));
+                }
+            }
             if (MAC_RCV_TEST == deviceMode) {
                 memset((uint8_t *)&g_sensi, 0, sizeof(g_sensi));
                 g_sensi.flag = 1;

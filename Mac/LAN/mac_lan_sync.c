@@ -1,3 +1,6 @@
+#include "mac_api.h"
+
+#if MAC_ENABLE_LAN
 #include <stdlib.h>
 #include <string.h>
 #include "tk8620_soc.h"
@@ -1734,3 +1737,5 @@ static void MacLanSetNextSend(void)
     gMacWorkInfo.txStatus        = TX_SEND;
     sSendType                    = SEND_DATA;
 }
+
+#endif

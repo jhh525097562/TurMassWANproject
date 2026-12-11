@@ -1,3 +1,6 @@
+#include "mac_api.h"
+
+#if MAC_ENABLE_LAN
 #include <string.h>
 #include "tk8620_soc.h"
 #include "mac_mem.h"
@@ -810,3 +813,5 @@ static void MacLanAsynScan(void)
     delay_ms(((uint32_t)SysTimer_GetLoadValue() % SCAN_DELAY_MAX) * SCAN_DELAY_UNIT);
     Tk86xxScanChan(gMacInitCfg.basicCfg.freqCfg.list[gMacWorkInfo.nwkStatusInfo.joinInfo.upIdx], SCAN_MODE_5, SCAN_TIMES, chan, 1);
 }
+
+#endif

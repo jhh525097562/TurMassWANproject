@@ -16,7 +16,10 @@
 #include <string.h>
 #include "tk8620_soc.h"
 #include "tk86xx_api.h"
+#include "mac_api.h"
+#if MAC_ENABLE_LAN
 #include "mac_lan.h"
+#endif
 #include "mac_wan_sync.h"
 #include "mac_test.h"
 #include "mac_common.h"
@@ -49,14 +52,22 @@ static MacVerInfo sVerInfo = {3, 0, 10};
 
 MacRet MacInit(MacInitCfg *macInitCfg)
 {
+#if !MAC_ENABLE_LAN
+    if (macInitCfg->basicCfg.deviceMode <= MAC_LAN_ASYN) {
+        return MAC_FAILED;
+    }
+#endif
     memcpy(&gMacInitCfg, macInitCfg, sizeof(MacInitCfg));
     gRssiOffset                       = gMacInitCfg.advancedCfg.rssiOffset;
     gMacWorkInfo.nwkStatusInfo.status = NWK_INIT;
     srand(*(uint32_t *)gMacInitCfg.basicCfg.deviceEUI + SysTimer_GetLoadValue());
 
-    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_LAN_SYNC) && (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN)) {
+#if MAC_ENABLE_LAN
+    if (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN) {
         return MacInitLan();
-    } else if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
+    }
+#endif
+    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
         return MacInitWanSync();
     } else {
         return MacInitTest();
@@ -306,9 +317,12 @@ MacRet MacCtrl(MacCtrlType type, void *param)
             return MAC_SUCCESS;
         }
         default: {
-            if ((gMacInitCfg.basicCfg.deviceMode >= MAC_LAN_SYNC) && (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN)) {
+#if MAC_ENABLE_LAN
+            if (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN) {
                 return MacCtrlLan(type, param);
-            } else if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
+            }
+#endif
+            if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
                 return MacCtrlWanSync(type, param);
             } else {
                 return MAC_FAILED;
@@ -319,9 +333,14 @@ MacRet MacCtrl(MacCtrlType type, void *param)
 
 uint8_t MacCheckStatus(MacStatusEvent *event, MacStatusInfo *info)
 {
-    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_LAN_SYNC) && (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN)) {
+    if (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN) {
+#if MAC_ENABLE_LAN
         return MacCheckStatusLan(event, info);
-    } else if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
+#else
+        return 0;
+#endif
+    }
+    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
         return MacCheckStatusWanSync(event, info);
     } else {
         return MacCheckStatusTest(event, info);
@@ -330,9 +349,12 @@ uint8_t MacCheckStatus(MacStatusEvent *event, MacStatusInfo *info)
 
 MacRet MacSendData(MacSendDataInfo *info)
 {
-    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_LAN_SYNC) && (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN)) {
+#if MAC_ENABLE_LAN
+    if (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN) {
         return MacSendDataLan(info);
-    } else if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
+    }
+#endif
+    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
         return MacSendDataWanSync(info);
     } else {
         return MAC_FAILED;
@@ -341,9 +363,14 @@ MacRet MacSendData(MacSendDataInfo *info)
 
 MacRet MacRcvData(MacRcvDataInfo *info)
 {
-    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_LAN_SYNC) && (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN)) {
+    if (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN) {
+#if MAC_ENABLE_LAN
         return MacRcvDataLan(info);
-    } else if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
+#else
+        return MAC_FAILED;
+#endif
+    }
+    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
         return MacRcvDataWanSync(info);
     } else {
         return MacRcvDataTest(info);
@@ -352,9 +379,13 @@ MacRet MacRcvData(MacRcvDataInfo *info)
 
 void MacRestart(void)
 {
-    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_LAN_SYNC) && (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN)) {
+#if MAC_ENABLE_LAN
+    if (gMacInitCfg.basicCfg.deviceMode <= MAC_LAN_ASYN) {
         MacRestartLan();
-    } else if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
+        return;
+    }
+#endif
+    if ((gMacInitCfg.basicCfg.deviceMode >= MAC_WAN_SYNC_A) && (gMacInitCfg.basicCfg.deviceMode <= MAC_WAN_SYNC_C)) {
         MacRestartWanSync();
     } else {
         MacInit(&gMacInitCfg);
@@ -363,6 +394,11 @@ void MacRestart(void)
 
 static MacRet MacSetDeviceMode(void *param)
 {
+#if !MAC_ENABLE_LAN
+    if (*(MacDeviceMode *)param <= MAC_LAN_ASYN) {
+        return MAC_FAILED;
+    }
+#endif
     if (*(MacDeviceMode *)param <= MAC_WAN_SYNC_C) {
         if (gMacInitCfg.basicCfg.deviceMode != *(MacDeviceMode *)param) {
             gMacInitCfg.basicCfg.deviceMode = *(MacDeviceMode *)param;
